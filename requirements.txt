@@ -1,0 +1,5 @@
+1) The toolset should host a paper airplane design, folding and flight simulator.
+2) The toolset should feature a surrogate aerodynamics/aeroelastics design model trainer, where CFD simulation results will be used to train the initial surrogate model and further CFD studies would validate and improve the surrogate model performance.
+3) Requirements, model setup, simulation run/training and simulated flight data collection steps to be shown clearly on the workflow view.
+4) Releavant parts of the tool should be documented.
+5) Flight simulator views should be recordeable (for producing promo videos for linkedin posts)

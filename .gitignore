@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+data/cfd/
+data/tables/
+data/logs/
+data/shots/
+data/models/
+data/*.png
+data/*.npz
+data/paperfold.db
+.pytest_cache/
+initial_library/

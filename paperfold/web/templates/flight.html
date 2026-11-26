@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Flight{% endblock %}
+{% block content %}
+<div class="grid cols-3side">
+  <section class="panel">
+    <h2>Launch</h2>
+    <div class="param"><div class="lbl"><span>speed</span><b><span id="v_speed"></span> m/s</b></div><input id="speed" type="range" min="2" max="14" step="0.25" value="6"></div>
+    <div class="param"><div class="lbl"><span>pitch attitude</span><b><span id="v_pitch"></span>°</b></div><input id="pitch" type="range" min="-20" max="45" step="0.5" value="2"></div>
+    <div class="param"><div class="lbl"><span>flight-path angle</span><b><span id="v_gamma"></span>°</b></div><input id="gamma" type="range" min="-20" max="45" step="0.5" value="0"></div>
+    <div class="param"><div class="lbl"><span>release height</span><b><span id="v_height"></span> m</b></div><input id="height" type="range" min="0.5" max="10" step="0.1" value="1.8"></div>
+    <div class="param"><div class="lbl"><span>bank</span><b><span id="v_bank"></span>°</b></div><input id="bank" type="range" min="-30" max="30" step="0.5" value="0"></div>
+    <h2 style="margin-top:10px">Weather</h2>
+    <div class="param"><div class="lbl"><span>wind speed</span><b><span id="v_wind"></span> m/s</b></div><input id="wind" type="range" min="0" max="6" step="0.1" value="0"></div>
+    <div class="param"><div class="lbl"><span>wind from (0 = head, 180 = tail)</span><b><span id="v_wdir"></span>°</b></div><input id="wdir" type="range" min="0" max="359" step="1" value="180"></div>
+    <div class="param"><div class="lbl"><span>updraft</span><b><span id="v_wvert"></span> m/s</b></div><input id="wvert" type="range" min="-1" max="1.5" step="0.05" value="0"></div>
+    <div class="param"><div class="lbl"><span>gusts σ</span><b><span id="v_gust"></span> m/s</b></div><input id="gust" type="range" min="0" max="2" step="0.05" value="0"></div>
+    <div class="row"><label><input id="surr" type="checkbox" checked> CFD surrogate correction</label></div>
+    <div class="row" style="margin-top:8px"><button class="primary" id="btnFly">✈ Fly</button><button id="btnMp4" title="render an MP4 with PyVista on the server">🎬 MP4</button></div>
+    <h2 style="margin-top:12px">Statistics</h2>
+    <div class="kv" id="stats"></div>
+  </section>
+  <section class="panel tight">
+    <div class="row" style="margin-bottom:6px">
+      <div class="tabs" id="cams"></div>
+      <span class="spacer"></span>
+      <label>speed</label><select id="rate"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option></select>
+      <label>flex ×</label><select id="flex"><option>0</option><option selected>1</option><option>3</option><option>10</option></select>
+      <button id="btnPlay">⏯</button><button id="btnShot">📷</button><button id="btnRec" class="rec">● rec</button>
+    </div>
+    <div id="viewer" class="viewer tall">
+      <div class="hud" id="hud"></div>
+      <div class="overlay" id="ovl"></div>
+    </div>
+    <input id="scrub" type="range" min="0" max="1" step="0.0005" value="0" style="margin-top:6px">
+  </section>
+  <section class="panel">
+    <h2>Telemetry</h2>
+    <canvas class="chart" id="cProf"></canvas>
+    <canvas class="chart" id="cV" style="margin-top:6px"></canvas>
+    <canvas class="chart" id="cA" style="margin-top:6px"></canvas>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/flight.js') }}"></script>
+{% endblock %}

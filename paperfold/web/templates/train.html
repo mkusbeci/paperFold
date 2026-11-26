@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}CFD & Surrogate{% endblock %}
+{% block content %}
+<div class="grid cols-side">
+  <section class="panel">
+    <h2>Training workflow</h2>
+    <h3>a · sample (queue CFD cases)</h3>
+    <div class="row"><button id="qPresets">presets α-sweep</button></div>
+    <div class="row" style="margin-top:4px"><label>LHS designs</label><input id="nLhs" type="number" value="8" style="width:56px">
+      <label>× cond.</label><input id="perLhs" type="number" value="3" style="width:44px"><button id="qLhs">queue LHS</button></div>
+    <div class="row" style="margin-top:4px"><label>active learning</label><input id="nAl" type="number" value="8" style="width:56px"><button id="qAl">propose</button></div>
+    <h3 style="margin-top:12px">b · run RANS (OpenFOAM, WSL)</h3>
+    <div class="row"><label>parallel</label><input id="par" type="number" value="2" style="width:44px">
+      <label>MPI ranks</label><input id="procs" type="number" value="12" style="width:50px">
+      <label>iters</label><input id="iters" type="number" value="600" style="width:60px"></div>
+    <div class="row" style="margin-top:4px"><button class="primary" id="runQ">run queue</button><button id="retry">re-queue failed</button></div>
+    <h3 style="margin-top:12px">c · train surrogate</h3>
+    <div class="row"><select id="kind"><option value="gp">Gaussian process (ARD Matérn)</option><option value="mlp">MLP ensemble (GPU)</option></select>
+      <button class="primary" id="fit">train + CV</button></div>
+    <h3 style="margin-top:12px">jobs</h3>
+    <div id="jobs" class="small"></div>
+    <p class="muted small" style="margin-top:10px">Each case: modal static aeroelastic deformation at (α, V) → same deformed lattice evaluated by VLM and meshed for RANS
+      (snappyHexMesh baffle, k-ω SST, ~0.2 M cells, ~1–2 min). The surrogate learns ΔC = C<sub>RANS</sub> − C<sub>VLM</sub>.
+      Active learning ranks candidates by predictive uncertainty × flight relevance × low-fidelity gap, with diversity.</p>
+  </section>
+  <section>
+    <div class="grid cols-2">
+      <div class="panel">
+        <h2>Model <span class="muted small" id="mInfo"></span></h2>
+        <div class="tabs" id="tTabs"></div>
+        <canvas class="chart" id="parity" style="height:280px"></canvas>
+        <div id="cvTable" class="small" style="margin-top:6px"></div>
+      </div>
+      <div class="panel">
+        <h2>Dataset coverage</h2>
+        <canvas class="chart" id="cover" style="height:280px"></canvas>
+        <div class="muted small">each dot is a RANS case (α vs V); colour = status. Hover the table rows for details; click a done run to render its flow field.</div>
+        <img id="cfdImg" style="width:100%;margin-top:6px;border-radius:6px;display:none">
+      </div>
+    </div>
+    <div class="panel" style="margin-top:12px">
+      <h2>CFD runs <span class="muted small" id="rInfo"></span></h2>
+      <div class="scroll" id="runs" style="max-height:420px"></div>
+    </div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/train.js') }}"></script>
+{% endblock %}

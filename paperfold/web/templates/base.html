@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>paperFold · {% block title %}{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+<script type="importmap">
+{ "imports": { "three": "{{ url_for('static', filename='vendor/three.module.js') }}",
+               "three/addons/": "{{ url_for('static', filename='vendor/') }}" } }
+</script>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/"><span class="logo">✈</span> paperFold</a>
+  <nav>
+    <a href="/" class="{{ 'active' if page=='workflow' }}">1 · Workflow</a>
+    <a href="/design" class="{{ 'active' if page=='design' }}">2 · Design &amp; Fold</a>
+    <a href="/aero" class="{{ 'active' if page=='aero' }}">3 · Aero &amp; Aeroelastics</a>
+    <a href="/train" class="{{ 'active' if page=='train' }}">4 · CFD &amp; Surrogate</a>
+    <a href="/flight" class="{{ 'active' if page=='flight' }}">5 · Flight</a>
+    <a href="/docs" class="{{ 'active' if page=='docs' }}">Docs</a>
+  </nav>
+  <div class="current-design" id="currentDesign" title="current design (shared by all pages)"></div>
+</header>
+<main class="{% block mainclass %}{% endblock %}">
+{% block content %}{% endblock %}
+</main>
+<div id="toast" class="toast hidden"></div>
+<script type="module">
+  import { showCurrentDesign } from "{{ url_for('static', filename='js/common.js') }}";
+  showCurrentDesign();
+</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Aero & Aeroelastics{% endblock %}
+{% block content %}
+<div class="grid cols-3side">
+  <section class="panel">
+    <h2>Flow condition</h2>
+    <div class="param"><div class="lbl"><span>angle of attack α</span><b><span id="vA"></span>°</b></div><input id="alpha" type="range" min="-6" max="40" step="0.5" value="8"></div>
+    <div class="param"><div class="lbl"><span>sideslip β</span><b><span id="vB"></span>°</b></div><input id="beta" type="range" min="-15" max="15" step="0.5" value="0"></div>
+    <div class="param"><div class="lbl"><span>airspeed V</span><b><span id="vV"></span> m/s</b></div><input id="V" type="range" min="2" max="15" step="0.25" value="5"></div>
+    <div class="param"><div class="lbl"><span>deformation scale</span><b><span id="vX"></span>×</b></div><input id="exag" type="range" min="0" max="5" step="0.1" value="1"></div>
+    <div class="row"><label><input id="elastic" type="checkbox" checked> aeroelastic</label>
+      <label><input id="stream" type="checkbox" checked> streamlines</label>
+      <label><input id="surr" type="checkbox" checked> surrogate</label></div>
+    <div class="row" style="margin-top:6px"><button class="primary" id="btnRun">Update</button>
+      <button id="btnShot">📷</button><button id="btnRec" class="rec">● rec</button></div>
+    <h3 style="margin-top:14px">Coefficients (VLM)</h3>
+    <div class="kv" id="coef"></div>
+    <p class="muted small">ΔCp = pressure jump across the sheet (lower − upper), from the vortex lattice on the (deformed) envelope surfaces.
+      CG ● red, centre of pressure ● yellow, neutral point ● green.</p>
+  </section>
+  <section class="panel tight">
+    <div id="viewer" class="viewer" style="height:640px">
+      <div class="overlay" id="ovl"></div>
+      <div class="legend"><div>ΔCp</div><canvas id="cbar" class="cbar" width="160" height="10"></canvas><div class="row small"><span id="cmin"></span><span class="spacer"></span><span id="cmax"></span></div></div>
+    </div>
+  </section>
+  <section class="panel">
+    <h2>Polars <span class="muted small" id="polarInfo"></span></h2>
+    <canvas class="chart" id="cCL"></canvas>
+    <canvas class="chart" id="cCm" style="margin-top:6px"></canvas>
+    <canvas class="chart" id="cLD" style="margin-top:6px"></canvas>
+    <div class="muted small" id="stab"></div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/aero.js') }}"></script>
+{% endblock %}

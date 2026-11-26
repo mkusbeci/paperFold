@@ -1,0 +1,8 @@
+Paper airplanes inspired me to study aerospace engineering and enter the world of aerodynamics. Although they are simple to build, the physics behind folding paper (and modeling it), to achieve a shape with sufficient aerodynamics and aeroelastic performance is challenging.
+In this study, we will aim to create a paper plane design and evaluation tool, with the help of simulation tools installed on this computer (openFoam on WSL, as well as python). 
+We will train and improve a surrogate model, based on aerodynamic and aeroelastic simulations (you will need to figure out what to use for aeroelastics). 
+The computer has decent sized ram and a GPU, try taking advantage of them. It is no supercluster, but basic models should be able to run (no unsteady CFD id possible, stick with RANS on corse meshes, or simpler models)
+Once a design is built, we can simulate it in the flight simulator (use PyVista when possible and/or Blendr (you might need to install that). 
+Also the D drive (the current one) has decent size and has a fast SSD, to be used for simulations. 
+Promotional content (videos,screenshots) you generate to be added to C:\Users\mkusb\OneDrive\paperFold.
+The initialLibrary folder contains all the academic knowledge to get you off the ground.

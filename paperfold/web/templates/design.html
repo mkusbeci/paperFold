@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Design & Fold{% endblock %}
+{% block content %}
+<div class="grid cols-3side">
+  <section class="panel">
+    <h2>Design</h2>
+    <div class="row">
+      <label>preset</label><select id="preset"></select>
+      <input id="dname" type="text" placeholder="name" style="width:110px">
+    </div>
+    <p class="muted small">One A4 sheet (210×297 mm), ≤ 3 cuts, no glue. Drag a slider and release to refold.</p>
+    <div id="params"></div>
+    <div class="row">
+      <button class="primary" id="btnSave">Save design</button>
+      <a class="btn" href="/aero">Analyse ➜</a>
+      <a class="btn" href="/flight">Fly ➜</a>
+    </div>
+  </section>
+
+  <section class="panel tight">
+    <div class="row" style="margin-bottom:6px">
+      <div class="tabs"><button id="mFinal" class="on">3D model</button><button id="mFold">Fold sequence</button></div>
+      <button id="btnPlay">▶ play</button>
+      <input id="timeline" type="range" min="0" max="1" step="0.001" value="1" style="flex:1">
+      <span id="stepLbl" class="small muted" style="width:220px"></span>
+      <button id="btnShot" title="screenshot (also saved to the promo folder)">📷</button>
+      <button id="btnRec" class="rec" title="record the viewer to WebM (saved to the promo folder)">● rec</button>
+      <button id="btnMp4" title="render a 1080p fold-sequence + turntable MP4 on the server (promo folder)">🎬</button>
+    </div>
+    <div id="viewer" class="viewer" style="height:560px">
+      <div class="overlay" id="ovl"></div>
+      <div class="legend"><span style="display:inline-block;width:10px;height:10px;background:#f2efe6"></span> front of sheet
+        &nbsp;<span style="display:inline-block;width:10px;height:10px;background:#9fc6e8"></span> back of sheet</div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Properties</h2>
+    <div class="kv" id="props"></div>
+    <h3 style="margin-top:12px">Crease pattern / template</h3>
+    <div class="pattern" id="pattern"></div>
+    <div class="row small" style="margin-top:4px">
+      <span style="color:var(--valley)">– – valley</span><span style="color:var(--mountain)">–·– mountain</span><span>━ cut</span>
+      <span class="spacer"></span><button id="btnPrint">🖨 print A4 template</button>
+    </div>
+  </section>
+</div>
+<section class="panel" style="margin-top:12px">
+  <h2>Folding instructions</h2>
+  <div class="steps" id="steps"></div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/design.js') }}"></script>
+{% endblock %}

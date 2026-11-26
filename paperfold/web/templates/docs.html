@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Docs{% endblock %}
+{% block content %}
+<div class="grid cols-side">
+  <section class="panel">
+    <h2>Documentation</h2>
+    <div><a href="/docs">README</a></div>
+    {% for f in files %}<div><a href="/docs/{{ f }}" {% if f == current %}style="color:var(--accent2)"{% endif %}>{{ f }}</a></div>{% endfor %}
+  </section>
+  <section class="panel docs">{{ html|safe }}</section>
+</div>
+{% endblock %}

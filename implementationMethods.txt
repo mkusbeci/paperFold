@@ -1,0 +1,8 @@
+Surrogate models to be trained on CFD results. For paper airplanes, we need to know centre of mass, centre of Lift/Drag, and how these change during flight due to bending of the structure (aeroelastics). 
+We also need to figure out and implement a paper fold simulator. Perhaps we can borrow some sheet metal bending/origrami knowledge here (look it up online).
+Flight simulator should have 3D view of the plane during flight (perhaps also statistics, max distance, max speed, max altitude etc.) Perhaps we can (later on) introduce outside weather situations (wind mostly). 
+Python/Flask for GUI, since it provides a good backend/frontend structure. (use UV for python environment management). 
+Document as you go (and update documentation), for future AI agent sessions. 
+During training, identify configurations of interest that would accelerate model training and accuracy. 
+All designs to be made from a single sheet of A4 paper (up to 3 cuts are allowed). No gluing.
+In flight simulator, you can also add a static lift/drag/CoM view of the plane, maybe pressure contours etc, as well as streamlines).

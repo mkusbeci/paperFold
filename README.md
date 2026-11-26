@@ -1,0 +1,45 @@
+# paperFold
+
+Paper airplane **design → folding → aerodynamics & aeroelastics → CFD-trained surrogate → 6-DOF flight simulation**,
+all from a single sheet of A4 paper (≤ 3 cuts, no glue).
+
+```
+uv sync --extra dev          # Python 3.12 env (torch CUDA 12.6, PyVista, Flask, ...)
+uv run paperfold-gui         # web GUI on http://127.0.0.1:5000
+uv run pytest -q             # regression tests (~30 s, no OpenFOAM needed)
+uv run python scripts/train_loop.py --presets --lhs 12 --per-design 3 --rounds 2 --al 8   # CFD + surrogate loop
+```
+
+## What it does
+
+| Step | Where | What |
+|------|-------|------|
+| 1 Requirements | Workflow page | A4 sheet, ≤ 3 cuts, no glue; pipeline status, jobs, flight log |
+| 2 Design & fold | `/design` | parametric fold sequences, flat-fold engine, 3D rigid-origami kinematics, fold animation, printable crease pattern, auto folding instructions, mass/CG/inertia |
+| 3 Model setup | `/aero` | envelope surfaces → vortex lattice (Polhamus vortex lift, friction); discrete-shell structure on the multi-layer sheet mesh; modal static aeroelasticity; ΔCp contours, streamlines, CG/CP/NP |
+| 4 Simulation & training | `/train` | OpenFOAM 14 RANS (k-ω SST) on the aeroelastically deformed sheet (snappyHexMesh baffles); multi-fidelity ΔC = RANS − VLM learned by GP / GPU MLP ensemble; k-fold CV; active learning |
+| 5 Flight & data | `/flight` | 6-DOF quaternion sim with added air mass, wind & gusts; chase/side/top cameras; live wing flex; WebM recording + server-side MP4 (promo folder) |
+
+## Validation snapshot
+
+* Dart geometry: span 0.158 m, S = 0.0226 m², AR 1.10 — Ng et al. (AIAA 2009-3958): 0.16 m, 0.023 m², 1.1.
+* VLM: rectangular AR 6 CLα = 4.25/rad, induced drag within 1 % of CL²/πAR; AR 1 delta CLα = 1.36/rad + Polhamus vortex lift.
+* Dart at α = 10°, V = 5 m/s: VLM CL 0.174 / CD 0.037, RANS CL 0.217 / CD 0.040 (flight test CL ≈ 0.17, CD ≈ 0.04).
+* Shell: cantilever strip within 1 % of beam theory, mesh converged.
+* Arrow preset trims at α ≈ 9°, CL ≈ 0.16 and glides ~11 m from 1.8 m at 6 m/s (L/D ≈ 4–6).
+
+## Documentation
+
+* [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) – modules, data flow, frames, file layout
+* [docs/FOLDING.md](docs/FOLDING.md) – fold engine, kinematics, sheet mesh, design family
+* [docs/AERO.md](docs/AERO.md) – envelope surfaces, VLM, suction analogy, friction, coefficients
+* [docs/AEROELASTIC.md](docs/AEROELASTIC.md) – shell model, calibration, modal coupling
+* [docs/CFD.md](docs/CFD.md) – OpenFOAM case, meshing, runner, pitfalls
+* [docs/SURROGATE.md](docs/SURROGATE.md) – dataset, models, active learning, validation
+* [docs/FLIGHT.md](docs/FLIGHT.md) – aero tables, 6-DOF equations, wind, statistics, video
+* [docs/GUI.md](docs/GUI.md) – pages, API endpoints, recording
+* [CLAUDE.md](CLAUDE.md) – notes for AI agents continuing the work
+
+Literature used is in `initial_library/` (local only, not in the repository — copyrighted papers).
+
+Promo videos/screenshots go to `$PAPERFOLD_PROMO_DIR` (default `~/OneDrive/paperFold`).

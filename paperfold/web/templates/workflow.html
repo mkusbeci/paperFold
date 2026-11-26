@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block title %}Workflow{% endblock %}
+{% block content %}
+<div class="row" style="margin-bottom:10px">
+  <h1 style="font-size:20px;margin:0">Paper airplane design · aeroelastic surrogate · flight simulation</h1>
+  <span class="spacer"></span><span class="muted small" id="updated"></span>
+</div>
+<div class="flow" id="flow">
+  <div class="card">
+    <h2><span class="num">1</span>Requirements</h2>
+    <ul>
+      <li>one A4 sheet (210 × 297 mm), 70–120 g/m²</li>
+      <li>max 3 straight cuts, no glue</li>
+      <li>design → fold → aero/aeroelastic → fly</li>
+      <li>CFD-trained surrogate, validated by new CFD</li>
+      <li>recordable flight views for promo videos</li>
+    </ul>
+    <details style="margin-top:8px"><summary class="small muted">requirements.txt</summary><pre class="req">{{ requirements }}</pre></details>
+  </div>
+  <div class="card">
+    <h2><span class="num">2</span>Design &amp; fold</h2>
+    <div class="stat" id="sDesigns">–</div><div class="muted small">designs in the database</div>
+    <ul>
+      <li>parametric fold sequences (dart, arrow, glider…)</li>
+      <li>flat-fold engine + rigid-origami 3D kinematics</li>
+      <li>crease pattern template, fold animation</li>
+      <li>exact mass, CG, inertia from all layers</li>
+    </ul>
+    <a class="btn" href="/design">open designer ➜</a>
+  </div>
+  <div class="card">
+    <h2><span class="num">3</span>Model setup</h2>
+    <ul>
+      <li><b>aero:</b> envelope surfaces → vortex lattice (+ Polhamus vortex lift, friction)</li>
+      <li><b>structure:</b> discrete shell on the multi-layer sheet mesh, crease hinges, layer ties</li>
+      <li><b>aeroelastic:</b> modal static coupling, divergence</li>
+      <li><b>CFD:</b> deformed shape → STL baffle → snappyHexMesh → RANS k-ω SST</li>
+    </ul>
+    <a class="btn" href="/aero">aero &amp; aeroelastics ➜</a>
+  </div>
+  <div class="card">
+    <h2><span class="num">4</span>Simulation &amp; training</h2>
+    <div class="stat" id="sRuns">–</div><div class="muted small" id="sRunsDetail">CFD runs</div>
+    <div class="stat" id="sModel" style="font-size:15px;margin-top:6px">–</div>
+    <ul>
+      <li>Latin hypercube + preset sweeps</li>
+      <li>multi-fidelity target ΔC = RANS − VLM</li>
+      <li>GP / GPU MLP ensemble, k-fold CV</li>
+      <li>active learning picks the next CFD cases</li>
+    </ul>
+    <a class="btn" href="/train">CFD &amp; surrogate ➜</a>
+  </div>
+  <div class="card">
+    <h2><span class="num">5</span>Flight &amp; data</h2>
+    <div class="stat" id="sFlights">–</div><div class="muted small">simulated flights logged</div>
+    <ul>
+      <li>6-DOF, quaternions, added air mass</li>
+      <li>aero tables: VLM + aeroelastic + surrogate</li>
+      <li>wind &amp; gusts, statistics, telemetry</li>
+      <li>3D views, WebM/MP4 recording</li>
+    </ul>
+    <a class="btn" href="/flight">flight simulator ➜</a>
+  </div>
+</div>
+
+<div class="grid cols-2" style="margin-top:12px">
+  <section class="panel">
+    <h2>Background jobs</h2>
+    <div id="jobs" class="scroll" style="max-height:260px"></div>
+  </section>
+  <section class="panel">
+    <h2>Latest flights</h2>
+    <div id="flights" class="scroll" style="max-height:260px"></div>
+  </section>
+</div>
+<section class="panel" style="margin-top:12px">
+  <h2>How the pieces fit</h2>
+  <svg viewBox="0 0 1100 170" style="width:100%;height:auto">
+    <defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#ffb547"/></marker></defs>
+    <g font-size="13" fill="#dde6ee" font-family="Segoe UI">
+      <rect x="10" y="60" width="150" height="50" rx="8" fill="#1c2530" stroke="#2a3644"/><text x="85" y="90" text-anchor="middle">fold sequence</text>
+      <rect x="200" y="60" width="150" height="50" rx="8" fill="#1c2530" stroke="#2a3644"/><text x="275" y="82" text-anchor="middle">3D sheet mesh</text><text x="275" y="99" text-anchor="middle" font-size="11" fill="#8b9bab">mass · CG · inertia</text>
+      <rect x="390" y="10" width="170" height="50" rx="8" fill="#1c2530" stroke="#2a3644"/><text x="475" y="32" text-anchor="middle">shell structure</text><text x="475" y="49" text-anchor="middle" font-size="11" fill="#8b9bab">modes · stiffness</text>
+      <rect x="390" y="110" width="170" height="50" rx="8" fill="#1c2530" stroke="#2a3644"/><text x="475" y="132" text-anchor="middle">VLM lattice</text><text x="475" y="149" text-anchor="middle" font-size="11" fill="#8b9bab">loads · Cp · derivatives</text>
+      <rect x="600" y="60" width="170" height="50" rx="8" fill="#1c2530" stroke="#4fb3ff"/><text x="685" y="82" text-anchor="middle">static aeroelastic</text><text x="685" y="99" text-anchor="middle" font-size="11" fill="#8b9bab">deformed shape</text>
+      <rect x="810" y="10" width="130" height="50" rx="8" fill="#1c2530" stroke="#2a3644"/><text x="875" y="32" text-anchor="middle">RANS (OpenFOAM)</text><text x="875" y="49" text-anchor="middle" font-size="11" fill="#8b9bab">ΔC = CFD − VLM</text>
+      <rect x="810" y="110" width="130" height="50" rx="8" fill="#1c2530" stroke="#2a3644"/><text x="875" y="132" text-anchor="middle">aero table</text><text x="875" y="149" text-anchor="middle" font-size="11" fill="#8b9bab">α · β · V · rates</text>
+      <rect x="975" y="60" width="115" height="50" rx="8" fill="#1c2530" stroke="#ffb547"/><text x="1032" y="82" text-anchor="middle">6-DOF flight</text><text x="1032" y="99" text-anchor="middle" font-size="11" fill="#8b9bab">stats · video</text>
+      <text x="875" y="92" text-anchor="middle" font-size="11" fill="#ffb547">surrogate (GP/MLP)</text>
+    </g>
+    <g stroke="#ffb547" stroke-width="1.6" fill="none" marker-end="url(#a)">
+      <path d="M160 85 H195"/><path d="M350 80 L385 40"/><path d="M350 90 L385 130"/><path d="M560 35 L598 75"/><path d="M560 135 L598 95"/>
+      <path d="M770 78 L806 40"/><path d="M770 92 L806 130"/><path d="M875 60 V112"/><path d="M940 135 L972 98"/>
+    </g>
+  </svg>
+</section>
+{% endblock %}
+{% block scripts %}
+<script type="module">
+import { api, fmt } from "{{ url_for('static', filename='js/common.js') }}";
+async function refresh() {
+  const s = await api("/api/status");
+  document.getElementById("sDesigns").textContent = s.designs;
+  document.getElementById("sRuns").textContent = `${s.runs.done || 0} / ${s.runs_total}`;
+  document.getElementById("sRunsDetail").textContent = `CFD runs done · queued ${s.runs.queued || 0} · running ${(s.runs.running || 0) + (s.runs.prepared || 0)} · failed ${s.runs.failed || 0}`;
+  document.getElementById("sModel").textContent = s.model ? `model #${s.model.id} (${s.model.kind}, n=${s.model.n}) · CV rmse CZ ${fmt(s.model.cv.CZ, 4)} · Cm ${fmt(s.model.cv.Cm, 4)}` : "no surrogate trained yet";
+  document.getElementById("sFlights").textContent = s.flights;
+  document.getElementById("jobs").innerHTML = `<table><tr><th class="l">job</th><th class="l">status</th><th>progress</th><th class="l">message</th></tr>` +
+    s.jobs.map(j => `<tr><td class="l">#${j.id} ${j.kind}</td><td class="l"><span class="badge ${j.status === 'done' ? 'done' : j.status === 'failed' ? 'failed' : 'running'}">${j.status}</span></td><td><div class="progress" style="width:80px"><div style="width:${100 * j.progress}%"></div></div></td><td class="l small">${(j.message || "").slice(0, 60)}</td></tr>`).join("") + "</table>";
+  const fl = await api("/api/flights");
+  document.getElementById("flights").innerHTML = `<table><tr><th class="l">design</th><th>time s</th><th>dist m</th><th>max V</th><th>glide</th><th class="l">model</th></tr>` +
+    fl.slice(0, 25).map(f => `<tr><td class="l">${f.design_name}</td><td>${fmt(f.stats.flight_time, 2)}</td><td>${fmt(f.stats.distance, 2)}</td><td>${fmt(f.stats.max_speed, 1)}</td><td>${fmt(f.stats.glide_ratio_overall, 2)}</td><td class="l small">${f.stats.model || ""}</td></tr>`).join("") + "</table>";
+  document.getElementById("updated").textContent = "updated " + new Date().toLocaleTimeString();
+}
+refresh(); setInterval(refresh, 8000);
+</script>
+{% endblock %}
