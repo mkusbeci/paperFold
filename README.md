@@ -40,8 +40,10 @@ uv run python scripts/train_loop.py --presets --lhs 12 --per-design 3 --rounds 2
 * [docs/GUI.md](docs/GUI.md) – pages, API endpoints, recording
 * [docs/OPTIMIZATION.md](docs/OPTIMIZATION.md) – glide / distance optimiser, full-workflow promo videos
 * [docs/STUDY.md](docs/STUDY.md) – the search for the ultimate paper airplane (families, score, stages)
+* [docs/STUDY_RESULTS.md](docs/STUDY_RESULTS.md) – results of the study: family ceilings, the winner, lessons
 * [CLAUDE.md](CLAUDE.md) – notes for AI agents continuing the work
 
 Literature used is in `initial_library/` (local only, not in the repository — copyrighted papers).
 
-Promo videos/screenshots go to `$PAPERFOLD_PROMO_DIR` (default `~/OneDrive/paperFold`).
+Promo videos/screenshots go to `$PAPERFOLD_PROMO_DIR` (default `~/OneDrive/paperFold`); Suno soundtrack prompts are in
+`<promo>/soundtrack_prompts/`, and `scripts/add_soundtrack.py VIDEO TRACK` lays a track under a video (fades, -16 LUFS).

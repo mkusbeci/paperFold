@@ -170,8 +170,8 @@ def api_promo_render():
 def api_promo_fold():
     """Server-side fold-sequence + turntable MP4 (background job)."""
     j = request.get_json(force=True)
-    from ..viz.promo import render_fold_video
-    jid = sv.start_job("promo_fold_video", render_fold_video, j.get("params") or {}, j.get("name") or "")
+    from ..viz.foldrender import render_fold_video_v2
+    jid = sv.start_job("promo_fold_video", render_fold_video_v2, j.get("params") or {}, j.get("name") or "")
     return ok({"job": jid})
 
 

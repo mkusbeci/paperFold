@@ -55,7 +55,7 @@ check `data/logs/train_loop_3.log` and the Train page.
   `params["family"]`; `services.full_params` is family-aware (GUI sliders are still classic-only).
 * Surrogate features v2 = all family params + family one-hot (`models.encode`); old 15-input models still work via
   `encode_for` / `model_n_in`.
-* Surrogate **quality gate**: corrections applied only for targets with CV R² > 0.5 (`pipeline.quality_gate`).
+* Surrogate **quality gate**: corrections applied only for targets whose k-fold CV error beats *no correction* by ≥ 15 % (`pipeline.quality_gate`; R² was the wrong test — a pure bias correction scores R² ≈ 0 yet helps).
   An immature GP (n≈30) made flights much worse (arrow 11.6 m → 4.2 m).
 * Flight sim: all-quadrant flat-plate aero outside the table α range (clamping produced energy gain when tumbling
   backwards), tables now α −30…50°, divergence guard (`stats["diverged"]`).
@@ -77,6 +77,12 @@ check `data/logs/train_loop_3.log` and the Train page.
   After the fixes: VLM vs RANS RMS over 56 points CL 0.067, CD 0.020, Cm 0.031.
 * Modal aeroelastic deflection capped at 20 mm; designs diverging below 12 m/s are rejected in the study;
   `pipeline.recompute_lofi()` refreshes stored low-fi values after model changes; dataset() drops invalid low-fi.
+
+* Study run 4 (corrected physics) finished 2026-11-27: winner = classic family on a landscape sheet, 16.3 m vs 11.1 m
+  arrow on the standard throw, the only gust-robust top design, RANS-verified (L/D ≈ 6). See docs/STUDY_RESULTS.md.
+* `paperfold/viz/foldrender.py`: high-contrast fold renderer (per-step topological layer heights, front/back colours,
+  outlines, shadows); `pl.render()` is required before screenshots when only the camera moves.
+* Suno soundtrack prompts: `<promo>/soundtrack_prompts/`; `scripts/add_soundtrack.py` muxes music under a video.
 
 ## Known limitations / small issues
 * VLM lattice of vertical surfaces (winglets, keel) uses the same in-plane η orientation on both sides, so

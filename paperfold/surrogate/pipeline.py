@@ -283,13 +283,22 @@ def load_model(kind: str | None = None):
 R2_GATE = 0.5
 
 
-def quality_gate(info: dict, thr: float = R2_GATE) -> np.ndarray:
-    """Per-target 0/1 mask: apply a correction only where the k-fold CV R^2 exceeds `thr`.
+def quality_gate(info: dict, min_skill: float = 0.15) -> np.ndarray:
+    """Per-target 0/1 mask: apply a correction only if it demonstrably helps.
 
-    An immature surrogate (few CFD runs) can be worse than no correction at all; this switches
-    corrections on automatically, coefficient by coefficient, as the CV quality improves."""
-    cv = (info or {}).get("metrics", {}).get("cv", {})
-    return np.array([1.0 if (cv.get(t, {}).get("r2") or -1) > thr else 0.0 for t in TARGETS])
+    skill = 1 - CV_rmse(model) / rms(dC)   (rms(dC) = error of applying *no* correction).
+    R^2 is the wrong test here: it compares with predicting the mean correction, so a model that
+    only learns a constant bias scores ~0 although it helps.  An immature surrogate (few CFD runs)
+    can be worse than no correction at all; this switches corrections on target by target once the
+    cross-validated error beats doing nothing by `min_skill`."""
+    met = (info or {}).get("metrics", {})
+    T, P = met.get("cv_true"), met.get("cv_pred")
+    if not T or not P:
+        return np.zeros(len(TARGETS))
+    T, P = np.asarray(T), np.asarray(P)
+    rms0 = np.sqrt((T ** 2).mean(0)) + 1e-12
+    rmse = np.sqrt(((P - T) ** 2).mean(0))
+    return ((1 - rmse / rms0) >= min_skill).astype(float)
 
 
 def predict_delta(model, params: dict, alpha, beta, V):
@@ -407,8 +416,10 @@ def validation_report(kind: str | None = None) -> dict:
         if r["id"] in trained or not r["cfd"] or not r["lofi"]:
             continue
         d = db.get_design(r["design_id"])
-        mu, sd = predict_delta(model, d["params"], r["alpha"], r["beta"], r["V"])
         true = np.array([r["cfd"][t] - r["lofi"][t] for t in TARGETS])
+        if r["lofi"].get("max_deflection", 0.0) >= 0.0199 or np.abs(true).max() > 1.0:
+            continue          # invalid low-fidelity evaluation (same filter as dataset())
+        mu, sd = predict_delta(model, d["params"], r["alpha"], r["beta"], r["V"])
         rows.append({"run": r["id"], "pred": mu.tolist(), "std": sd.tolist(), "true": true.tolist()})
     if not rows:
         return {"n": 0}

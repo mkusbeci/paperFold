@@ -72,7 +72,7 @@ def lineup(v, items, seconds, caption, sub=""):
     pl.close()
 
 
-def chapter_flight(v, designs, launch, slow=0.5):
+def chapter_flight(v, designs, launch, slow=0.5, prefix="6 · "):
     flights = []
     for name, params, color in designs:
         d = sv.run_flight(params, launch, {}, True, save=True, design_name=name)
@@ -126,7 +126,7 @@ def chapter_flight(v, designs, launch, slow=0.5):
                 pl.camera_position = [(xc - 3.2, 0.0, 2.3), (xc + 2.0, 0.0, 0.7), (0, 0, 1)]
             else:
                 pl.camera_position = [(xc + 0.4, 0.0, 6.0), (xc + 0.4, 0.0, 0.0), (1, 0, 0)]
-            caption_plotter(pl, f"6 · Same throw, {n} designs ({ptxt})", "   |   ".join(txt))
+            caption_plotter(pl, f"{prefix}Same throw, {n} designs ({ptxt})", "   |   ".join(txt))
             v.add(pl.screenshot(return_img=True))
         for a in trails:
             pl.remove_actor(a)
@@ -144,15 +144,15 @@ def chapter_flight(v, designs, launch, slow=0.5):
             s = d["stats"]
             g = s["glide_ratio_overall"]
             rows.append([name, f"{s['distance']:.2f}", f"{s['flight_time']:.2f}", f"{g:.2f}" if g else "-",
-                         f"{(s['trim'] or {}).get('alpha', float('nan')):.1f}"])
+                         f"{s['max_altitude']:.2f}"])
         a1.set_xlabel("distance [m]")
         a1.set_ylabel("altitude [m]")
-        a1.set_ylim(0, 2.6)
+        a1.set_ylim(0, max(max(d["traj"]["h"]) for _, d, _ in flights) + 0.25)
         a1.legend(facecolor="#161d25", fontsize=17)
         a1.set_title(f"flight paths from the same {launch['speed']} m/s throw at {launch['height']} m")
         a2.axis("off")
-        tb = a2.table(cellText=rows, colLabels=["design", "dist m", "time s", "glide", "trim a"], loc="center",
-                      cellLoc="center")
+        tb = a2.table(cellText=rows, colLabels=["design", "dist m", "time s", "glide", "max alt m"], loc="center",
+                      cellLoc="center", colWidths=[0.42, 0.15, 0.15, 0.13, 0.17])
         tb.auto_set_font_size(False)
         tb.set_fontsize(21)
         tb.scale(1.25, 3.2)
@@ -160,7 +160,7 @@ def chapter_flight(v, designs, launch, slow=0.5):
             cell.set_facecolor("#161d25")
             cell.set_edgecolor("#2a3644")
             cell.get_text().set_color("#dde6ee")
-        fig.suptitle("6 · Flight data collection", fontsize=24)
+        fig.suptitle(f"{prefix}Flight data collection", fontsize=24)
         v.add(fig_img(fig), 3)
     v.hold(3.0)
     return flights
@@ -221,7 +221,7 @@ def main():
     st = {n: d["stats"] for n, d, _ in flights}
     v.fade_from(card("paperFold",
                      f"arrow {st['arrow']['distance']:.1f} m  ->  optimised {st['optimised']['distance']:.1f} m from the same throw   ·   "
-                     f"{len(db.runs('done'))} RANS runs  ·  surrogate corrections switch on when CV R2 > 0.5"), 0.6)
+                     f"{len(db.runs('done'))} RANS runs  ·  surrogate corrections only where they beat the low-fidelity model"), 0.6)
     v.hold(4.0)
     v.close()
     print("saved", path, v.n, "frames", f"{time.time() - t0:.0f}s")

@@ -93,7 +93,7 @@ def caption_plotter(pl, text, sub=""):
 
 
 # ------------------------------------------------------------------------------------------ chapters
-def chapter_fold(v, params, name):
+def chapter_fold(v, params, name, title="1 · Design & fold: one A4 sheet, no glue, <= 3 cuts"):
     plane = PaperPlane(build(params))
     eng, mesh = plane.engine, plane.mesh
     nf = len(eng.fold_steps())
@@ -117,7 +117,7 @@ def chapter_fold(v, params, name):
             pose = solve_pose(eng, plane.design.root_pt, links=plane.links, angles=ang, progress=nf)
             sub = "shape it: wings, dihedral, elevators"
         poly.points = mesh.place(pose)
-        caption_plotter(pl, "1 · Design & fold: one A4 sheet, no glue, <= 3 cuts", sub)
+        caption_plotter(pl, title, sub)
         v.add(pl.screenshot(return_img=True))
     # turntable with mass properties
     poly.points = mesh.place(plane.pose, plane.align)
@@ -258,7 +258,7 @@ def chapter_surrogate(v):
         a2.set_xlabel("alpha [deg]"); a2.set_ylabel("Cm about CG")
         fig.suptitle("arrow preset at 5 m/s: low fidelity, CFD-corrected surrogate (+-2 sigma) and RANS points"
                      if sw.get("surrogate") else
-                     "arrow preset at 5 m/s: correction gated off until CV R2 > 0.5 - active learning keeps adding RANS runs",
+                     "arrow preset at 5 m/s: correction gated off until it beats the low-fidelity model - active learning keeps adding RANS runs",
                      fontsize=22)
         v.fade_from(fig_img(fig), 0.5)
         v.hold(3.0)
@@ -400,7 +400,7 @@ def main():
     st = {n: d["stats"] for n, d, _, _ in flights}
     v.fade_from(card("paperFold",
                      f"arrow {st['arrow']['distance']:.1f} m  ->  optimised {st['optimised']['distance']:.1f} m from a 1.8 m launch   ·   "
-                     f"{len(db.runs('done'))} RANS runs  ·  surrogate corrections switch on as CV R2 > 0.5"), 0.6)
+                     f"{len(db.runs('done'))} RANS runs  ·  surrogate corrections only where they beat the low-fidelity model"), 0.6)
     v.hold(3.5)
     v.close()
     print("saved", path, v.n, "frames", f"{time.time() - t0:.0f}s")

@@ -50,3 +50,9 @@ trained α range the correction fades to zero over 10° so the stall model takes
 uv run python scripts/train_loop.py --presets --lhs 14 --per-design 3 --rounds 2 --al 8 --parallel 2 --procs 12
 ```
 Logs in `data/logs/`, models in `data/models/*.pkl`, everything indexed in `data/paperfold.db`.
+
+## Quality gate
+
+`quality_gate(info)`: a correction is applied to a coefficient only if the k-fold CV RMSE of the model is at
+least 15 % below the RMS of dC itself (the error of applying no correction). With the corrected VLM this is
+currently not met for any coefficient (Nov 2026, n = 194), i.e. the low-fidelity model is as good as the data allows.

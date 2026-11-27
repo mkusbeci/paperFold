@@ -22,6 +22,15 @@ def _plt():
 
 
 def charts(study, out: Path):
+    import matplotlib.pyplot as _p
+    saved = dict(_p.rcParams)
+    try:
+        return _charts(study, out)
+    finally:                      # do not leak the white report style into other renderers
+        _p.rcParams.update(saved)
+
+
+def _charts(study, out: Path):
     plt = _plt()
     ev = [e for e in study.evals if "score" in e]
     files = {}

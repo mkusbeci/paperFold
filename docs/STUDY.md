@@ -37,5 +37,5 @@ E report (charts, hall of fame, crease templates, comparative flight video).
 * Nakamura-lock defaults: CG ~6 mm behind the neutral point (marginally unstable); straight wide gliders
   are strongly unstable unless the CG moves far forward — the study quantifies which corners of these
   families fly.
-* Surrogate CV R² is still low (≈ 0.1–0.3) with ~70 RANS runs → corrections are gated off; stage C
-  adds targeted RANS data.
+* With the corrected VLM (RMS vs RANS: CL 0.05–0.07, CD 0.01–0.02, Cm 0.03) the remaining dC is largely
+  unstructured: with 194 RANS runs the GP has no skill over 'no correction' (−0.18…+0.09) → corrections stay gated off.
