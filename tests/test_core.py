@@ -119,3 +119,20 @@ def test_openfoam_case_written(tmp_path, dart):
         assert (d / f).exists()
     assert "faceType baffle" in (d / "system/snappyHexMeshDict").read_text()
     assert "splitMeshRegions" in (d / "Allrun").read_text()
+
+
+# ---------------------------------------------------------------- families
+@pytest.mark.parametrize("name", ["nakamura", "wide_glider"])
+def test_family_presets_fold(name):
+    p = PaperPlane(build(name))
+    assert p.pose.unreached == [] and not p.engine.warnings
+    assert abs(p.mass - 0.21 * 0.297 * 0.080) < 1e-5
+    assert abs(p.cg[1]) < 1e-6
+
+
+def test_surrogate_encoding_families():
+    from paperfold.surrogate.models import encode
+    a = encode({"family": "lock"}, 5, 0, 5)
+    b = encode({"family": "wide"}, 5, 0, 5)
+    c = encode({}, 5, 0, 5)
+    assert len(a) == len(b) == len(c) and not np.allclose(a, b)

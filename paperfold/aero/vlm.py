@@ -98,7 +98,7 @@ class AeroResult:
 class VLM:
     def __init__(self, lat: Lattice, ref_point: np.ndarray, S_ref: float | None = None, b_ref: float | None = None,
                  c_ref: float | None = None, wake_length: float = 30.0, wake_dir=(1.0, 0.0, 0.0),
-                 cf_factor: float = 1.6, suction_analogy: bool = True, core: float = 2e-4):
+                 cf_factor: float = 1.6, suction_analogy: bool = True, core: float = 5e-4):
         self.lat = lat
         self.ref = np.asarray(ref_point, float)
         self.cf_factor = cf_factor
@@ -175,29 +175,47 @@ class VLM:
         Fs = cond.rho * G[:, None] * np.cross(Um, self.fl)               # (Kf,3)
 
         CLv_force = np.zeros(3)
+        Fs_raw = Fs.copy()
         if self.suction:
+            # Paper has razor-sharp edges: no leading-edge thrust anywhere.  On every leading / side
+            # edge the in-plane (suction) component of the segment force is removed; on *free* edges
+            # it reappears as normal force (Polhamus / Lamar vortex-lift analogy).
             n_o = lat.n[owner]
-            free = np.zeros(len(owner), bool)
-            free |= (kind == 0) & lat.free_le[owner]
-            free |= (kind == 3) & lat.free_side_l[owner]
-            free |= (kind == 1) & lat.free_side_r[owner]
-            if free.any():
-                Fn = (Fs[free] * n_o[free]).sum(1)
-                Ft = Fs[free] - Fn[:, None] * n_o[free]
-                # outward in-plane direction of the edge: from ring centre to the segment midpoint
-                cen = lat.R[owner[free]].mean(1)
-                out = self.fmid[free] - cen
-                out -= (out * n_o[free]).sum(1)[:, None] * n_o[free]
+            edge = (kind == 0) & (lat.row[owner] == 0)
+            edge |= (kind == 3) & lat.free_side_l[owner]
+            edge |= (kind == 1) & lat.free_side_r[owner]
+            free = ((kind == 0) & lat.free_le[owner]) | ((kind == 3) & lat.free_side_l[owner]) |                    ((kind == 1) & lat.free_side_r[owner])
+            if edge.any():
+                Fn = (Fs[edge] * n_o[edge]).sum(1)
+                Ft = Fs[edge] - Fn[:, None] * n_o[edge]
+                cen = lat.R[owner[edge]].mean(1)
+                out = self.fmid[edge] - cen
+                out -= (out * n_o[edge]).sum(1)[:, None] * n_o[edge]
                 suction = (Ft * out).sum(1) > 0
                 mag = np.linalg.norm(Ft, axis=1)
                 sgn = np.sign(Fn + 1e-30)
-                newF = Fs[free].copy()
-                newF[suction] = (Fn[suction] + sgn[suction] * mag[suction])[:, None] * n_o[free][suction]
-                CLv_force = (newF - Fs[free]).sum(0)
-                Fs[free] = newF
+                newF = Fs[edge].copy()
+                fr = free[edge]
+                rot = suction & fr
+                rem = suction & ~fr
+                newF[rot] = (Fn[rot] + sgn[rot] * mag[rot])[:, None] * n_o[edge][rot]
+                newF[rem] = Fn[rem][:, None] * n_o[edge][rem]
+                CLv_force = (newF[rot] - Fs[edge][rot]).sum(0)
+                Fs[edge] = newF
         # per-panel force (sum of its own segments)
         panel_F = np.zeros((lat.N, 3))
         np.add.at(panel_F, owner, Fs)
+        # Induced drag from the Trefftz plane (far field, >= 0, robust for non-planar folded shapes);
+        # the near-field Kutta-Joukowski drag of strongly non-planar lattices is unreliable (it can
+        # even produce thrust).  Replace the drag-direction component of the inviscid force with it.
+        e_D0 = U0 / np.linalg.norm(U0)
+        Di = self.trefftz_drag(gam, cond.rho)
+        # sharp edges: suction that is not realised (removed / rotated to vortex lift) adds drag
+        D_edge = float((Fs - Fs_raw).sum(0) @ e_D0)
+        dDrag = Di + max(D_edge, 0.0) - panel_F.sum(0) @ e_D0
+        w_area = lat.area / lat.area.sum()
+        panel_F += dDrag * w_area[:, None] * e_D0[None, :]
+        self._dDrag = dDrag
         # friction
         Upan = U0[None, :] - np.cross(om[None, :], lat.C - self.ref)
         Umag = np.linalg.norm(Upan, axis=1)
@@ -208,7 +226,7 @@ class VLM:
         F = panel_F.sum(0)
         M = np.cross(lat.C - self.ref, panel_F).sum(0)
         # (segment forces act at segment midpoints: refine moment with their actual positions)
-        M = np.cross(self.fmid - self.ref, Fs).sum(0) + np.cross(lat.C - self.ref, Df).sum(0)
+        M = np.cross(self.fmid - self.ref, Fs).sum(0) + np.cross(lat.C - self.ref, Df).sum(0) +             np.cross(lat.C - self.ref, self._dDrag * (lat.area / lat.area.sum())[:, None] * e_D0[None, :]).sum(0)
 
         qS = 0.5 * cond.rho * cond.V ** 2 * self.S
         a, b = np.radians(cond.alpha), np.radians(cond.beta)
@@ -224,11 +242,60 @@ class VLM:
         Cl = Mb[0] / (qS * self.b)
         Cm = Mb[1] / (qS * self.c)
         Cn = Mb[2] / (qS * self.b)
-        dCp = (panel_F - Df) @ np.zeros(3)
         dCp = ((panel_F - Df) * lat.n).sum(1) / (0.5 * cond.rho * cond.V ** 2 * lat.area)
         return AeroResult(cond, F, M, CL, CD, CY, Cl, Cm, Cn, CD - CDf, CDf, CLv_force @ e_L / qS, gam, dCp,
                           panel_F, {"S": self.S, "b": self.b, "c": self.c, "length": self.length,
                                     "ref_point": self.ref.tolist()})
+
+    # ------------------------------------------------------------------ Trefftz plane
+    def trefftz_drag(self, gam: np.ndarray, rho: float) -> float:
+        """Induced drag from the wake trace in a plane normal to the wake direction.
+
+        Every trailing-edge ring sheds two semi-infinite legs (strength +G at R2, -G at R3, along the
+        wake direction).  In the Trefftz plane they are 2D point vortices; the induced drag is
+        D = -rho/2 * sum_k G_k (v_k . n_k) l_k over the wake-trace segments R3 -> R2."""
+        lat = self.lat
+        te = np.where(lat.te)[0]
+        if len(te) == 0:
+            return 0.0
+        w = self.wake_dir
+        e1 = np.cross(w, [0.0, 0.0, 1.0]) if abs(w[2]) < 0.9 else np.cross(w, [0.0, 1.0, 0.0])
+        e1 /= np.linalg.norm(e1)
+        e2 = np.cross(w, e1)
+        P = lambda X: np.c_[X @ e1, X @ e2]
+        pa, pb = P(lat.R[te, 3]), P(lat.R[te, 2])
+        G = gam[te]
+        nodes = np.vstack([pb, pa])
+        kap = np.r_[G, -G]
+        # merge coincident wake legs (adjacent strips, surfaces meeting at a crease): their strengths
+        # cancel / add exactly as in the continuous sheet
+        from scipy.spatial import cKDTree
+        tree = cKDTree(nodes)
+        lab = -np.ones(len(nodes), int)
+        for i in range(len(nodes)):
+            if lab[i] >= 0:
+                continue
+            for j in tree.query_ball_point(nodes[i], 5e-4):
+                if lab[j] < 0:
+                    lab[j] = i
+        uniq = np.unique(lab)
+        nodes_m = np.array([nodes[lab == u].mean(0) for u in uniq])
+        kap_m = np.array([kap[lab == u].sum() for u in uniq])
+        keep = np.abs(kap_m) > 1e-12 * max(1.0, np.abs(kap).max())
+        nodes_m, kap_m = nodes_m[keep], kap_m[keep]
+        mid = 0.5 * (pa + pb)
+        t = pb - pa
+        L = np.linalg.norm(t, axis=1)
+        ok = L > 1e-9
+        if not len(kap_m) or not ok.any():
+            return 0.0
+        core2 = (0.25 * np.median(L[ok])) ** 2          # Rankine-like core ~ quarter strip width
+        r = mid[:, None, :] - nodes_m[None, :, :]
+        r2 = (r ** 2).sum(-1) + core2
+        v = (kap_m[None, :, None] / (2 * np.pi * r2[..., None])) * np.stack([-r[..., 1], r[..., 0]], -1)
+        v = v.sum(1)
+        n = np.c_[-t[:, 1], t[:, 0]] / np.maximum(L, 1e-12)[:, None]
+        return float(max(0.0, -0.5 * rho * np.sum((G * (v * n).sum(1) * L)[ok])))
 
     # ------------------------------------------------------------------ field
     def velocity(self, P: np.ndarray, cond: FlowCondition, gam: np.ndarray) -> np.ndarray:

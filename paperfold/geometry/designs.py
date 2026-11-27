@@ -46,6 +46,7 @@ PARAM_SPACE = {
     "elevator_span": (0.015, 0.04, 0.025, "m", "elevator flap width (between the two slits)"),
     "elevator_chord": (0.01, 0.025, 0.015, "m", "elevator slit length"),
     "gsm": (70.0, 120.0, 80.0, "g/m2", "paper grammage"),
+    "landscape": (0.0, 1.0, 0.0, "-", ">= 0.5: landscape sheet (nose on the long edge)"),
 }
 
 PRESETS = {
@@ -96,7 +97,7 @@ def build_classic(params: dict | None = None, name: str = "classic") -> Design:
     P = default_params()
     if params:
         P.update({k: v for k, v in params.items() if k in P})
-    W, H = A4_W, A4_H
+    W, H = (A4_H, A4_W) if P.get("landscape", 0.0) >= 0.5 else (A4_W, A4_H)
     c = W / 2
     e = FoldEngine(W, H)
     notes = []
@@ -112,8 +113,10 @@ def build_classic(params: dict | None = None, name: str = "classic") -> Design:
            name="Left corner to centre", description="Fold the top-left corner down to the centre line.")
 
     # 3: second edge folds --------------------------------------------------------------
-    if P["nose_angle2"] > 0.5:
-        t2 = math.radians(min(P["nose_angle2"], P["nose_angle1"] - 2.0))
+    if P["nose_angle2"] >= 3.0:
+        # a second edge fold only makes sense between ~1/3 and the full first-fold angle; tiny angles
+        # would fold (almost) the whole half sheet over
+        t2 = math.radians(float(np.clip(P["nose_angle2"], 0.35 * P["nose_angle1"], P["nose_angle1"] - 2.0)))
         dr2 = np.array([math.sin(t2), -math.cos(t2)])
         dl2 = np.array([-math.sin(t2), -math.cos(t2)])
         e.fold(apex, apex + dr2 * 0.6, moving_point=(W - 1e-3, H * 0.5), kind="valley", role="nose",
@@ -156,11 +159,12 @@ def build_classic(params: dict | None = None, name: str = "classic") -> Design:
         xa = x1 - (P["winglet"] if P["winglet"] > 1e-3 else 0.0) - 0.006 - span_e
         xa = max(xa, keel_line(0.0) + 0.012)
         xb = xa + span_e
-        e.cut((xa, -0.01), (xa, ch), name="Elevator slit 1",
+    if abs(P["elevator"]) > 0.5 and xb < x1 - 0.002:
+        e.cut((xa, -0.15), (xa, ch), name="Elevator slit 1",
               description=f"Cut a {ch*1000:.0f} mm slit through all layers at the trailing edge.")
-        e.cut((xb, -0.01), (xb, ch), name="Elevator slit 2",
+        e.cut((xb, -0.15), (xb, ch), name="Elevator slit 2",
               description=f"Cut a second slit {span_e*1000:.0f} mm further out.")
-        region = box(xa, -0.05, xb, ch)
+        region = box(xa, -0.2, xb, ch)
         hinge = ((xa - 0.01, ch), (xb + 0.01, ch))
         mp = (0.5 * (xa + xb), ch * 0.3)
         e.fold(*hinge, moving_point=mp, kind="valley", region=region, select=right_sel, role="elevator_r",
@@ -179,16 +183,30 @@ def build_classic(params: dict | None = None, name: str = "classic") -> Design:
            angle=wing_angle, name="Left wing", description="Turn over and fold the other wing to match.")
 
     d = Design(name=name, family="classic", params=P, engine=e,
-               root_pt=(c + 0.004, 0.02), nose_pt=(c + 1e-4, 0.20), tail_pt=(c + 1e-4, 0.0),
+               root_pt=(c + 0.004, 0.02), nose_pt=(c + 1e-4, 0.5 * H), tail_pt=(c + 1e-4, 0.0),
                right_pt=(c + P["keel_tail"] + 0.02, 0.03), left_pt=(c - P["keel_tail"] - 0.02, 0.03), gsm=P["gsm"], notes=notes)
     return d
 
 
 def build(name_or_params, **overrides) -> Design:
+    """Build a design from a preset name or a parameter dict (``family`` selects the fold family)."""
+    from . import families as fam
     if isinstance(name_or_params, str):
+        if name_or_params in fam.FAMILY_PRESETS:
+            p = dict(fam.FAMILY_PRESETS[name_or_params])
+            p.update(overrides)
+            return build(p, name=name_or_params)
         p = dict(PRESETS[name_or_params])
         p.update(overrides)
         return build_classic(p, name=name_or_params)
     p = dict(name_or_params)
+    name = overrides.pop("name", None) or p.get("name", "custom")
     p.update(overrides)
-    return build_classic(p, name=p.get("name", "custom"))
+    family = p.get("family", "classic")
+    if family == "classic":
+        return build_classic(p, name=name)
+    P = fam.family_defaults(family)
+    P.update({k: float(v) for k, v in p.items() if k in P and k != "family"})
+    P["keel_tail"] = max(P["keel_tail"], P["keel_nose"])
+    builder = {"lock": fam.build_lock, "wide": fam.build_wide}[family]
+    return builder(P, name=name)

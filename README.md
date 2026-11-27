@@ -38,6 +38,8 @@ uv run python scripts/train_loop.py --presets --lhs 12 --per-design 3 --rounds 2
 * [docs/SURROGATE.md](docs/SURROGATE.md) – dataset, models, active learning, validation
 * [docs/FLIGHT.md](docs/FLIGHT.md) – aero tables, 6-DOF equations, wind, statistics, video
 * [docs/GUI.md](docs/GUI.md) – pages, API endpoints, recording
+* [docs/OPTIMIZATION.md](docs/OPTIMIZATION.md) – glide / distance optimiser, full-workflow promo videos
+* [docs/STUDY.md](docs/STUDY.md) – the search for the ultimate paper airplane (families, score, stages)
 * [CLAUDE.md](CLAUDE.md) – notes for AI agents continuing the work
 
 Literature used is in `initial_library/` (local only, not in the repository — copyrighted papers).

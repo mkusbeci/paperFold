@@ -111,16 +111,20 @@ class FlightSim:
         u, v, ww = v_rel
         alpha = np.degrees(np.arctan2(ww, u))
         beta = np.degrees(np.arcsin(np.clip(v / V, -1, 1)))
-        # beyond the table: fold large angles back (tumbling) using symmetry approximations
-        a_eff = float(np.clip(alpha, tab.alpha[0], 89.0))
-        Vt = float(np.clip(V, tab.V[0], tab.V[-1]))
         ph, qh, rh = w[0] * tab.b / (2 * V), w[1] * tab.c / (2 * V), w[2] * tab.b / (2 * V)
-        C = tab.coeffs(min(a_eff, tab.alpha[-1]), beta, Vt, ph, qh, rh)
-        if a_eff > tab.alpha[-1]:
-            # flat plate beyond the table range
-            ar = np.radians(a_eff)
-            C = C.copy()
-            C[0], C[2] = -0.03, -1.15 * np.sin(ar)
+        Vt = float(np.clip(V, tab.V[0], tab.V[-1]))
+        if tab.alpha[0] <= alpha <= tab.alpha[-1]:
+            C = tab.coeffs(alpha, beta, Vt, ph, qh, rh)
+        else:
+            # all-quadrant flat plate (tumbling, backwards flight): normal force at the planform
+            # centroid + friction along the body axis; rate damping from the nearest table edge
+            a_edge = float(np.clip(alpha, tab.alpha[0], tab.alpha[-1]))
+            C = tab.coeffs(a_edge, beta, Vt, ph, qh, rh) - tab.coeffs(a_edge, beta, Vt)
+            ar = np.radians(alpha)
+            CN = 1.15 * np.sin(ar) * np.cos(np.radians(beta))
+            x_c = tab.meta.get("x_c", tab.cg[0])
+            C = C + np.array([-0.03 * np.cos(ar), -0.4 * np.sin(np.radians(beta)), -CN, 0.0,
+                              -CN * (x_c - tab.cg[0]) / tab.c, 0.0])
         qbar = 0.5 * RHO * V * V
         F = qbar * tab.S * C[:3]
         M = qbar * tab.S * np.array([tab.b * C[3], tab.c * C[4], tab.b * C[5]])
@@ -155,7 +159,7 @@ class FlightSim:
         t = 0.0
         k = 0
         landed = False
-        stall_time = 0.0
+        diverged = False
         while t < opts.t_max:
             # gusts (Gauss-Markov), frozen during the RK stages
             if wind.gust_sigma > 0:
@@ -176,12 +180,22 @@ class FlightSim:
             if -s[2] <= opts.floor:
                 landed = True
                 break
-            if not np.all(np.isfinite(s)):
+            if not np.all(np.isfinite(s)) or np.linalg.norm(s[3:6]) > 60.0 or np.linalg.norm(s[10:13]) > 200.0:
+                diverged = True
                 break
         self._record(rec, t, s, wind.mean_ned() + gust)
         out = {k: np.asarray(v) for k, v in rec.items()}
-        out["landed"] = landed
+        out["landed"] = landed and not diverged
         out["stats"] = self.stats(out, launch)
+        out["stats"]["diverged"] = diverged
+        # energy audit: without wind nothing may add mechanical energy (g h + V^2/2, inertial speed)
+        if wind.speed == 0 and wind.vertical == 0 and wind.gust_sigma == 0 and len(out["t"]) > 3:
+            t = out["t"]
+            vx, vy, vh = (np.gradient(out[k], t) for k in ("x", "y", "h"))
+            E = (G * out["h"] + 0.5 * (vx ** 2 + vy ** 2 + vh ** 2))[:-5]     # skip touchdown samples
+            gain = float(np.max(E - np.minimum.accumulate(E))) if len(E) > 2 else 0.0
+            out["stats"]["energy_gain"] = gain
+            out["stats"]["energy_ok"] = gain < 0.06 * E[0] + 0.5 if len(E) else True
         return out
 
     def _record(self, rec, t, s, wind_e):

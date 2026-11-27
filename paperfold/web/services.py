@@ -56,6 +56,14 @@ _lock = threading.RLock()
 
 
 def full_params(params: dict | None) -> dict:
+    fam = (params or {}).get("family", "classic")
+    if fam != "classic":
+        from ..geometry.families import family_defaults
+        p = family_defaults(fam)
+        for k, v in params.items():
+            if k in p and k != "family" and v is not None:
+                p[k] = float(v)
+        return p
     p = default_params()
     if params:
         for k, v in params.items():
@@ -164,6 +172,8 @@ def _surrogate():
     try:
         from ..surrogate import pipeline as pl
         model, info = pl.load_model()
+        if model is not None and float(np.sum(getattr(model, "gate", 1.0))) == 0.0:
+            return None, None          # no coefficient passes the CV quality gate yet
         return model, info
     except Exception:
         return None, None

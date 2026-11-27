@@ -30,7 +30,7 @@ from ..flight.aerotable import body_coeffs
 from ..geometry.designs import PARAM_SPACE, PRESETS, build, default_params
 from ..model import PaperPlane
 from . import db
-from .models import FEATURES, PARAM_KEYS, TARGETS, cross_validate, encode, make, mirror
+from .models import FEATURES, PARAM_KEYS, TARGETS, cross_validate, encode, encode_for, make, mirror
 
 CFD_DIR = db.DATA / "cfd"
 MODEL_DIR = db.DATA / "models"
@@ -243,6 +243,9 @@ def dataset(include_beta_mirror: bool = True):
             continue
         d = db.get_design(r["design_id"])
         y = np.array([r["cfd"][t] - r["lofi"][t] for t in TARGETS])
+        # invalid low-fidelity evaluations (aeroelastic divergence -> capped deflection, blow-ups)
+        if r["lofi"].get("max_deflection", 0.0) >= 0.0199 or np.abs(y).max() > 1.0:
+            continue
         X.append(encode(d["params"], r["alpha"], r["beta"], r["V"]))
         Y.append(mirror(y, r["beta"]))
         info.append({"run": r["id"], "design": d["name"], "alpha": r["alpha"], "beta": r["beta"], "V": r["V"]})
@@ -272,13 +275,28 @@ def load_model(kind: str | None = None):
     if not m:
         return None, None
     from .models import Surrogate
-    return Surrogate.load(m["path"]), m
+    model = Surrogate.load(m["path"])
+    model.gate = quality_gate(m)
+    return model, m
+
+
+R2_GATE = 0.5
+
+
+def quality_gate(info: dict, thr: float = R2_GATE) -> np.ndarray:
+    """Per-target 0/1 mask: apply a correction only where the k-fold CV R^2 exceeds `thr`.
+
+    An immature surrogate (few CFD runs) can be worse than no correction at all; this switches
+    corrections on automatically, coefficient by coefficient, as the CV quality improves."""
+    cv = (info or {}).get("metrics", {}).get("cv", {})
+    return np.array([1.0 if (cv.get(t, {}).get("r2") or -1) > thr else 0.0 for t in TARGETS])
 
 
 def predict_delta(model, params: dict, alpha, beta, V):
-    x = encode(params, alpha, beta, V)
+    x = encode_for(model, params, alpha, beta, V)
     mu, sd = model.predict(x[None])
-    return mirror(mu[0], beta), sd[0]
+    g = getattr(model, "gate", np.ones(len(TARGETS)))
+    return mirror(mu[0], beta) * g, sd[0]
 
 
 def correction_grid(model, params: dict, alphas, betas, speeds) -> tuple[np.ndarray, np.ndarray]:
@@ -287,7 +305,7 @@ def correction_grid(model, params: dict, alphas, betas, speeds) -> tuple[np.ndar
     for i, a in enumerate(alphas):
         for j, b in enumerate(betas):
             for k, V in enumerate(speeds):
-                pts.append(encode(params, a, b, V))
+                pts.append(encode_for(model, params, a, b, V))
                 idx.append((i, j, k, b))
     mu, sd = model.predict(np.array(pts))
     dC = np.zeros((6, len(alphas), len(betas), len(speeds)))
@@ -295,6 +313,7 @@ def correction_grid(model, params: dict, alphas, betas, speeds) -> tuple[np.ndar
     for (i, j, k, b), m, s in zip(idx, mu, sd):
         dC[:, i, j, k] = mirror(m, b)
         sC[:, i, j, k] = s
+    dC *= getattr(model, "gate", np.ones(6))[:, None, None, None]
     # fade the correction outside the trained alpha range (keep the low-fi + stall model there)
     X, _, _ = dataset()
     if len(X):
@@ -310,7 +329,7 @@ def correction_grid(model, params: dict, alphas, betas, speeds) -> tuple[np.ndar
 
 # --------------------------------------------------------------------------- active learning
 def propose(n: int = 8, kind: str | None = None, n_candidates: int = 3000, seed: int | None = None,
-            batch: str | None = None, dry_run: bool = False) -> list[dict]:
+            batch: str | None = None, dry_run: bool = False, designs: list | None = None) -> list[dict]:
     """Select the next CFD cases ("configurations of interest").
 
     score = normalised predictive std  x  flight relevance  x  design promise
@@ -324,13 +343,24 @@ def propose(n: int = 8, kind: str | None = None, n_candidates: int = 3000, seed:
     seed = int(time.time()) % 100000 if seed is None else seed
     rng = np.random.default_rng(seed)
     model, minfo = load_model(kind)
-    designs = sample_designs(max(40, n_candidates // 25), seed=seed, around_presets=0.5)
-    designs = [p for p in designs if valid_design(p)][:max(20, n_candidates // 50)]
+    if designs:      # perturbations of given designs (any family), e.g. the study hall of fame
+        from ..study import clip, space
+        base, designs = designs, []
+        for i in range(max(20, n_candidates // 50)):
+            b = dict(base[i % len(base)])
+            fam = b.get("family", "classic")
+            for k, v in space(fam).items():
+                if k in b and k != "landscape":
+                    b[k] = b[k] + rng.normal() * 0.06 * (v[1] - v[0])
+            designs.append(clip(fam, b) if i >= len(base) else dict(base[i]))
+    else:
+        designs = sample_designs(max(40, n_candidates // 25), seed=seed, around_presets=0.5)
+        designs = [p for p in designs if valid_design(p)][:max(20, n_candidates // 50)]
     cands = []
     for p in designs:
         for a, b, V in sample_flow(n_candidates // max(len(designs), 1), rng):
             cands.append((p, a, b, V))
-    X = np.array([encode(p, a, b, V) for p, a, b, V in cands])
+    X = np.array([encode_for(model, p, a, b, V) if model is not None else encode(p, a, b, V) for p, a, b, V in cands])
     if model is None:
         score = rng.random(len(X))
     else:
@@ -385,3 +415,24 @@ def validation_report(kind: str | None = None) -> dict:
     P = np.array([x["pred"] for x in rows])
     T = np.array([x["true"] for x in rows])
     return {"n": len(rows), "rmse": dict(zip(TARGETS, np.sqrt(((P - T) ** 2).mean(0)).tolist())), "rows": rows}
+
+
+def recompute_lofi(progress=None) -> int:
+    """Re-evaluate the low-fidelity coefficients of every finished RANS run with the current VLM /
+    aeroelastic model (needed after low-fidelity model changes so dC = RANS - VLM stays consistent).
+    Note: the RANS geometry was deformed with the model of its time; with calibrated stiffness the
+    deformations are ~mm, so the mismatch is small."""
+    done = [r for r in db.runs("done") if r["cfd"]]
+    _model_cache.clear()
+    for k, r in enumerate(done):
+        d = db.get_design(r["design_id"])
+        try:
+            lofi, _, _ = lofi_eval(d["params"], r["alpha"], r["beta"], r["V"], bool(r["aeroelastic"]))
+            extra = r["extra"] or {}
+            extra["lofi_version"] = 2
+            db.update_run(r["id"], lofi=lofi, extra=extra)
+        except Exception as e:
+            print("recompute failed", r["id"], e)
+        if progress:
+            progress((k + 1) / len(done), f"run {r['id']}")
+    return len(done)

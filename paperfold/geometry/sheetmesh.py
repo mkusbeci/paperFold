@@ -124,6 +124,8 @@ class _Snapper:
 
     def polygon(self, poly: Polygon) -> Polygon:
         ext = self.ring(poly.exterior.coords)
+        if len(ext) < 3:
+            return Polygon()
         holes = [self.ring(r.coords) for r in poly.interiors]
         return Polygon(ext, [h for h in holes if len(h) >= 3])
 

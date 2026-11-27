@@ -136,7 +136,7 @@ def build_table(plane, alphas=None, betas=None, speeds=None, aeroelastic: bool =
 
     Returns (table, modal_model or None)."""
     from ..aero.aeroelastic import AeroelasticModel, ModalAeroelastic
-    alphas = np.arange(-10.0, 45.01, 2.5) if alphas is None else np.asarray(alphas, float)
+    alphas = np.arange(-30.0, 50.01, 2.5) if alphas is None else np.asarray(alphas, float)
     betas = np.array([-15.0, -7.5, 0.0, 7.5, 15.0]) if betas is None else np.asarray(betas, float)
     speeds = np.array([2.0, 4.0, 6.0, 9.0, 13.0, 18.0]) if speeds is None else np.asarray(speeds, float)
     model = AeroelasticModel(plane)
@@ -206,6 +206,7 @@ def build_table(plane, alphas=None, betas=None, speeds=None, aeroelastic: bool =
         hk = keel_area / max(vlm.length, 1e-3)
         am[1] = RHO * np.pi / 4 * hk * hk * vlm.length
     meta = {"source": "vlm" + ("+modal_aeroelastic" if modal else ""), "alpha_stall": a_st, "AR": AR,
+            "x_c": x_c, "x_cg": float(plane.cg[0]),
             "design": getattr(plane.design, "name", ""), "params": dict(plane.design.params)}
     tab = AeroTable(alphas, betas, speeds, C, Cp, Cq, Cr, eta, S, b, c, plane.mass, plane.cg, I_b, am, meta)
     return tab, modal

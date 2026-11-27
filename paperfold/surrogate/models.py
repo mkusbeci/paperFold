@@ -24,19 +24,66 @@ from ..geometry.designs import PARAM_SPACE
 TARGETS = ("CX", "CY", "CZ", "Cl", "Cm", "Cn")
 ODD = np.array([0, 1, 0, 1, 0, 1], bool)          # odd in beta
 PARAM_KEYS = list(PARAM_SPACE.keys())
+PARAM_KEYS_V1 = [k for k in PARAM_KEYS if k != "landscape"]
 FLOW_RANGES = {"alpha": (-10.0, 45.0), "beta": (0.0, 20.0), "V": (2.0, 18.0)}
 
 
-def encode(params: dict, alpha: float, beta: float, V: float) -> np.ndarray:
-    """Feature vector: normalised design parameters + alpha, |beta|, V (beta folded by symmetry)."""
+def encode_v1(params: dict, alpha: float, beta: float, V: float) -> np.ndarray:
+    """Classic-family features (models trained before the family study, 15 inputs)."""
     x = []
-    for k in PARAM_KEYS:
+    for k in PARAM_KEYS_V1:
         lo, hi = PARAM_SPACE[k][0], PARAM_SPACE[k][1]
         x.append((float(params.get(k, PARAM_SPACE[k][2])) - lo) / (hi - lo))
     for k, v in (("alpha", alpha), ("beta", abs(beta)), ("V", V)):
         lo, hi = FLOW_RANGES[k]
         x.append((v - lo) / (hi - lo))
     return np.array(x)
+
+
+def _all_ranges():
+    from ..geometry.families import COMMON, FAMILIES, SPECIFIC
+    rng = {}
+    for f in FAMILIES:
+        sp = {**SPECIFIC[f], **COMMON} if f != "classic" else {**PARAM_SPACE}
+        for k, v in sp.items():
+            lo, hi = rng.get(k, (v[0], v[1]))
+            rng[k] = (min(lo, v[0]), max(hi, v[1]))
+    return rng
+
+
+def encode(params: dict, alpha: float, beta: float, V: float) -> np.ndarray:
+    """Family-aware features: all family parameters (family defaults where not applicable),
+    family one-hot, alpha, |beta|, V."""
+    from ..geometry.families import FAMILIES, family_defaults
+    fam = params.get("family", "classic")
+    base = family_defaults(fam) if fam != "classic" else {k: v[2] for k, v in PARAM_SPACE.items()}
+    rng = _all_ranges()
+    x = []
+    for k in sorted(rng):
+        lo, hi = rng[k]
+        v = float(params.get(k, base.get(k, 0.5 * (lo + hi))))
+        x.append((v - lo) / (hi - lo) if hi > lo else 0.0)
+    x += [1.0 if fam == f else 0.0 for f in FAMILIES]
+    for k, v in (("alpha", alpha), ("beta", abs(beta)), ("V", V)):
+        lo, hi = FLOW_RANGES[k]
+        x.append((v - lo) / (hi - lo))
+    return np.array(x)
+
+
+def model_n_in(model):
+    n = getattr(model, "n_in", None)
+    if n is None and getattr(model, "gps", None):
+        n = model.gps[0].n_features_in_
+    if n is None and hasattr(model, "x_mu"):
+        n = len(model.x_mu)
+    return n
+
+
+def encode_for(model, params, alpha, beta, V):
+    n = model_n_in(model)
+    if n == len(PARAM_KEYS_V1) + 3:
+        return encode_v1(params, alpha, beta, V)
+    return encode(params, alpha, beta, V)
 
 
 FEATURES = PARAM_KEYS + ["alpha", "beta", "V"]
@@ -79,6 +126,7 @@ class GPSurrogate(Surrogate):
         from sklearn.gaussian_process import GaussianProcessRegressor
         from sklearn.gaussian_process.kernels import ConstantKernel, Matern, WhiteKernel
         X, Y = np.asarray(X), np.asarray(Y)
+        self.n_in = X.shape[1]
         self.y_mu = Y.mean(0)
         self.y_sd = Y.std(0) + 1e-9
         Yn = (Y - self.y_mu) / self.y_sd
@@ -103,7 +151,9 @@ class GPSurrogate(Surrogate):
 
     def relevance(self) -> dict:
         """ARD length scales (short = influential) per output."""
-        names = FEATURES
+        from ..geometry.families import FAMILIES
+        names = (sorted(_all_ranges()) + [f"family_{f}" for f in FAMILIES] + ["alpha", "beta", "V"]
+                 if model_n_in(self) != len(PARAM_KEYS_V1) + 3 else PARAM_KEYS_V1 + ["alpha", "beta", "V"])
         out = {}
         for t, gp in zip(TARGETS, self.gps):
             ls = gp.kernel_.k1.k2.length_scale
@@ -128,6 +178,7 @@ class MLPEnsemble(Surrogate):
         import torch
         dev = "cuda" if torch.cuda.is_available() else "cpu"
         X, Y = np.asarray(X, np.float32), np.asarray(Y, np.float32)
+        self.n_in = X.shape[1]
         self.x_mu, self.x_sd = X.mean(0), X.std(0) + 1e-6
         self.y_mu, self.y_sd = Y.mean(0), Y.std(0) + 1e-9
         Xt = torch.tensor((X - self.x_mu) / self.x_sd, device=dev)
@@ -137,7 +188,7 @@ class MLPEnsemble(Surrogate):
         n = len(X)
         for m in range(self.n_members):
             torch.manual_seed(1000 + m)
-            net = self._net(self.d_in, self.d_out).to(dev)
+            net = self._net(self.d_in, self.d_out).to(dev).float()
             opt = torch.optim.AdamW(net.parameters(), lr=self.lr, weight_decay=self.wd)
             sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, self.epochs)
             idx = torch.randint(0, n, (n,), device=dev)          # bootstrap
@@ -157,7 +208,7 @@ class MLPEnsemble(Surrogate):
         preds = []
         with torch.no_grad():
             for st in self.states:
-                net = self._net(self.d_in, self.d_out)
+                net = self._net(self.d_in, self.d_out).float()
                 net.load_state_dict(st)
                 preds.append(net(Xt).numpy())
         P = np.stack(preds) * self.y_sd + self.y_mu

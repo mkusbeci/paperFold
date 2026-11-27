@@ -156,7 +156,8 @@ class ModalAeroelastic:
     COEFS = ("CL", "CD", "CY", "Cl", "Cm", "Cn")
 
     def __init__(self, model: AeroelasticModel, n_modes: int = 16, ref_alpha: float = 6.0, ref_V: float = 6.0,
-                 amp: float = 1e-3):
+                 amp: float = 1e-3, max_deflection: float = 0.02):
+        self.max_deflection = max_deflection
         import scipy.sparse.linalg as spla
         self.m = model
         sh = model.shell
@@ -224,7 +225,14 @@ class ModalAeroelastic:
         ev = np.linalg.eigvals(np.diag(1 / np.sqrt(self.w2)) @ Kae @ np.diag(1 / np.sqrt(self.w2)))
         margin = float(np.min(ev.real))
         U = (self.Phi @ eta).reshape(-1, 3)
-        dc = self.dC @ eta * (cond.V / self.ref_V) ** 0  # coefficient increments (coefficients are q-normalised)
+        # near / beyond divergence the linear solution explodes: cap the deflection (the real sheet
+        # would buckle or tumble; the study rejects such designs via divergence_speed())
+        dmax = float(np.linalg.norm(U, axis=1).max())
+        if margin < 0.05 or dmax > self.max_deflection:
+            scale = min(1.0, self.max_deflection / max(dmax, 1e-12)) if margin >= 0.05 else                 self.max_deflection / max(dmax, 1e-12)
+            eta = eta * scale
+            U = U * scale
+        dc = self.dC @ eta  # coefficient increments (coefficients are q-normalised)
         coeffs = {c: float(getattr(r0, c) + dc[i]) for i, c in enumerate(self.COEFS)}
         coeffs["LD"] = coeffs["CL"] / coeffs["CD"] if coeffs["CD"] > 0 else float("nan")
         return ModalResult(r0, coeffs, eta, U, q, margin)
@@ -235,6 +243,10 @@ class ModalAeroelastic:
         lat = self.m.displaced_lattice(mr.U)
         vlm = VLM(lat, ref_point=self.m.plane.cg, **self.m.ref, **self.m.vlm_kwargs)
         return mr, vlm.solve(cond)
+
+    def divergence_speed(self, rho: float = 1.204) -> float:
+        q = self.divergence_q()
+        return float(np.sqrt(2 * q / rho)) if np.isfinite(q) else float("inf")
 
     def divergence_q(self) -> float:
         """Smallest positive dynamic pressure where (Omega^2 - q A) becomes singular."""

@@ -33,6 +33,7 @@ class Surface:
     poly: Polygon             # outline in (xi, eta)
     facets: list              # facet indices
     name: str = ""
+    flaps: list = field(default_factory=list)   # [(polygon in this surface's (xi, eta), flap normal)]
 
     def to_world(self, xi, eta) -> np.ndarray:
         xi = np.asarray(xi)[..., None]
@@ -70,6 +71,7 @@ class Lattice:
     free_side_l: np.ndarray
     free_side_r: np.ndarray
     surfaces: list = field(default_factory=list)
+    nrot: np.ndarray = None   # (N,3,3) normal rotation (control-surface deflection), identity elsewhere
 
     @property
     def N(self):
@@ -78,8 +80,10 @@ class Lattice:
     def copy_with_points(self, P_new: np.ndarray) -> "Lattice":
         """Rebuild rings/collocation/normals after moving panel corners (aeroelastic update)."""
         R, C, n, area = _ring_geometry(P_new, self.te)
+        if self.nrot is not None:
+            n = np.einsum("kij,kj->ki", self.nrot, n)
         return Lattice(P_new, R, C, n, area, self.surf, self.row, self.col, self.te, self.le, self.nrows,
-                       self.free_le, self.free_side_l, self.free_side_r, self.surfaces)
+                       self.free_le, self.free_side_l, self.free_side_r, self.surfaces, self.nrot)
 
 
 def _facet_world_polygon(plane, fi):
@@ -167,6 +171,104 @@ def envelope_surfaces(plane, ang_tol_deg: float = 1.0, dist_tol: float = 1.0e-3,
                 continue
             pg = Polygon(pg.exterior.coords)   # fill holes
             surfaces.append(Surface(origin, e_xi, e_eta, n, pg.simplify(2e-4), list(members), name=f"S{len(surfaces)}"))
+    return _merge_flaps(_split_overlaps(surfaces))
+
+
+def _merge_flaps(surfaces: list[Surface], ang_max: float = 30.0, area_ratio: float = 0.25,
+                 touch: float = 2e-3) -> list[Surface]:
+    """Elevator flaps / small deflected tabs become part of their parent surface (AVL-style control
+    surface): the flap outline is added to the parent polygon and the deflection is applied later by
+    rotating the normals of the panels in that region.  Separate lattices for a wing and a flap behind
+    a hinge (wakes sweeping across the flap) are numerically fragile."""
+    out = list(surfaces)
+    changed = True
+    while changed:
+        changed = False
+        for s_ in sorted(out, key=lambda q: q.poly.area):
+            for B in out:
+                if B is s_ or s_.poly.area > area_ratio * B.poly.area:
+                    continue
+                if abs(B.normal @ s_.normal) < np.cos(np.radians(ang_max)):
+                    continue
+                c = np.asarray(s_.poly.exterior.coords)
+                w = s_.to_world(c[:, 0], c[:, 1])
+                if np.abs((w - B.origin) @ B.normal).min() > touch:
+                    continue
+                proj = Polygon(np.c_[(w - B.origin) @ B.e_xi, (w - B.origin) @ B.e_eta]).buffer(0)
+                if proj.distance(B.poly) > touch or proj.area < 1e-8:
+                    continue
+                # a control surface sits at the parent's trailing edge (rear half, reaching the TE);
+                # small pieces elsewhere (folded nose flaps...) stay separate lifting surfaces
+                bx0, _, bx1, _ = B.poly.bounds
+                px0, _, px1, _ = proj.bounds
+                if px1 < bx1 - 5e-3 or px0 < bx0 + 0.5 * (bx1 - bx0):
+                    continue
+                nf = s_.normal if s_.normal @ B.normal > 0 else -s_.normal
+                merged = unary_union([B.poly.buffer(touch * 0.5, join_style=2), proj.buffer(touch * 0.5, join_style=2)])
+                merged = merged.buffer(-touch * 0.5, join_style=2)
+                polys = polygons_of(merged)
+                if not polys:
+                    continue
+                B.poly = Polygon(max(polys, key=lambda q: q.area).exterior.coords)
+                B.flaps.append((proj, nf))
+                B.flaps.extend(s_.flaps)
+                B.facets = list(B.facets) + list(s_.facets)
+                out = [q for q in out if q is not s_]
+                changed = True
+                break
+            if changed:
+                break
+    return out
+
+
+def _area_centroid(S: Surface) -> np.ndarray:
+    c = S.poly.centroid
+    return S.to_world(c.x, c.y)
+
+
+def _split_overlaps(surfaces: list[Surface], ang_max: float = 15.0, dist_max: float = 6e-3,
+                    min_overlap: float = 2e-6) -> list[Surface]:
+    """Nearly coplanar surfaces that overlap in projection (e.g. both wings of a lock design extending
+    across the centre line, or a flap lying over a wing) make the vortex lattice near-singular and
+    double the lift.  Split every such pair along the bisector plane between their area centroids."""
+    from shapely.geometry import box as sbox
+    cos_max = np.cos(np.radians(ang_max))
+    for i in range(len(surfaces)):
+        for j in range(i + 1, len(surfaces)):
+            A, B = surfaces[i], surfaces[j]
+            if abs(A.normal @ B.normal) < cos_max:
+                continue
+            if abs((_area_centroid(B) - A.origin) @ A.normal) > dist_max + 0.5 * np.sqrt(B.poly.area):
+                continue
+            # project B's outline into A's plane coordinates
+            Bc = np.asarray(B.poly.exterior.coords)
+            Bw = B.to_world(Bc[:, 0], Bc[:, 1])
+            Bp = Polygon(np.c_[(Bw - A.origin) @ A.e_xi, (Bw - A.origin) @ A.e_eta]).buffer(0)
+            if A.poly.intersection(Bp).area < min_overlap:
+                continue
+            m = 0.5 * (_area_centroid(A) + _area_centroid(B))
+            d = _area_centroid(B) - _area_centroid(A)
+            if np.linalg.norm(d) < 1e-6:
+                continue
+            d /= np.linalg.norm(d)
+            for S, sgn in ((A, 1.0), (B, -1.0)):
+                # keep points with sgn * (X - m).d <= 0  ->  a + bx*xi + by*eta <= 0
+                a0 = sgn * (S.origin - m) @ d
+                bx, by = sgn * (S.e_xi @ d), sgn * (S.e_eta @ d)
+                x0, y0, x1, y1 = S.poly.bounds
+                big = sbox(x0 - 1, y0 - 1, x1 + 1, y1 + 1)
+                nrm = np.hypot(bx, by)
+                if nrm < 1e-9:
+                    continue
+                # half plane as a large polygon: line a0 + bx*xi + by*eta = 0
+                p0 = -a0 * np.array([bx, by]) / nrm ** 2
+                t = np.array([-by, bx]) / nrm
+                g = -np.array([bx, by]) / nrm          # direction into the kept side
+                hp = Polygon([p0 - 5 * t, p0 + 5 * t, p0 + 5 * t + 5 * g, p0 - 5 * t + 5 * g])
+                clipped = S.poly.intersection(hp.intersection(big))
+                polys = polygons_of(clipped)
+                if polys:
+                    S.poly = max(polys, key=lambda q: q.area)
     return surfaces
 
 
@@ -291,8 +393,31 @@ def lattice(surfaces: list[Surface], panel: float = 0.008, n_chord_min: int = 3,
             free_l[k] = not touches(0.5 * (P[k, 0] + P[k, 3]), s)
         if cols[k] == cols[same].max():
             free_r[k] = not touches(0.5 * (P[k, 1] + P[k, 2]), s)
+    # control-surface deflections: rotate the normals of panels inside flap regions
+    nrot = np.repeat(np.eye(3)[None], N, axis=0)
+    for k in range(N):
+        S = surfaces[surf_i[k]]
+        if not S.flaps:
+            continue
+        cxy = ((C[k] - S.origin) @ S.e_xi, (C[k] - S.origin) @ S.e_eta)
+        for poly, nf in S.flaps:
+            if poly.buffer(1e-4).contains(_pt(cxy)):
+                nrot[k] = _rot_between(S.normal, nf)
+                break
+    n = np.einsum("kij,kj->ki", nrot, n)
     return Lattice(P, R, C, n, area, surf_i, rows, cols, te, np.array(les), np.array(nrows_l),
-                   free_le, free_l, free_r, surfaces)
+                   free_le, free_l, free_r, surfaces, nrot)
+
+
+def _rot_between(a, b) -> np.ndarray:
+    a = a / np.linalg.norm(a)
+    b = b / np.linalg.norm(b)
+    v = np.cross(a, b)
+    c = float(a @ b)
+    if np.linalg.norm(v) < 1e-12:
+        return np.eye(3)
+    K = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+    return np.eye(3) + K + K @ K / (1 + c)
 
 
 def _pt(loc):
