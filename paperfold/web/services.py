@@ -303,9 +303,17 @@ def get_table(params: dict, use_surrogate: bool = True, progress=None):
 
 
 def run_flight(params: dict, launch: dict, wind: dict, use_surrogate: bool = True, n_modes: int = 6,
-               save: bool = True, design_name: str = "") -> dict:
+               save: bool = True, design_name: str = "", anchor: dict | None = None) -> dict:
+    """``anchor = {"design_id": id, "retrim_alpha": deg | None}`` flies on the design's RANS-anchored table
+    (``flight.anchor``; replaces the surrogate correction)."""
     p = full_params(params)
-    tab = get_table(p, use_surrogate)
+    if anchor:
+        import copy
+        from ..flight.anchor import anchor_table, rans_points
+        tab = copy.deepcopy(get_table(p, False))
+        anchor_table(tab, rans_points(int(anchor["design_id"])), retrim_alpha=anchor.get("retrim_alpha"))
+    else:
+        tab = get_table(p, use_surrogate)
     sim = FlightSim(tab)
     L = Launch(**{k: float(v) for k, v in (launch or {}).items() if k in Launch.__dataclass_fields__})
     Wd = Wind(**{k: (int(v) if k == "seed" else float(v)) for k, v in (wind or {}).items() if k in Wind.__dataclass_fields__})

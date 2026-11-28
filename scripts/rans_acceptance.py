@@ -1,0 +1,244 @@
+"""RANS acceptance stage for a finished study (run after stage E).
+
+Run 5 showed that the low-fidelity pitching moment (elastic VLM + post-stall blend) can make wide, high-aspect-ratio
+designs look statically stable when RANS says they are neutral / unstable (Cm still nose-up at 16 deg).  This stage
+checks the best *distinct* designs of every family against RANS before a champion is named:
+
+1. candidates: the best distinct valid designs per family (normalised parameter distance >= --min-dist)
+2. RANS alpha sweep at 5 m/s (0, 4, 8, 12, 16 deg) for every candidate without one
+3. RANS-anchored flight (``rans_anchor_check.check``): the aero table is shifted onto the design's RANS points, the
+   elevator is re-trimmed (constant Cm shift back to the low-fi trim angle - VLM and RANS Cm differ by 0.01-0.03)
+4. the Cm shift is converted into a real elevator change (dCm/d elevator from the low-fi table), giving a foldable
+   re-trimmed design; the best --final re-trimmed designs get their own RANS sweep and are flown on the RANS-anchored
+   table *without* any shift.  Accepted = RANS-only stable trim (Cm = 0, dCm/dalpha < 0, CL > 0) with margin >= 3 %
+   and valid flights.  The champion is the accepted design with the best v2 score.
+
+    .venv/Scripts/python scripts/rans_acceptance.py --study data/study_run5 [--per-family 6] [--final 4]
+
+Writes <study>/report/acceptance.json and acceptance.md.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "scripts"))
+
+ALPHAS = (0.0, 4.0, 8.0, 12.0, 16.0)
+MIN_MARGIN = 0.03
+
+
+def log(msg):
+    print(time.strftime("%H:%M:%S"), msg, flush=True)
+
+
+def norm_vec(p):
+    from paperfold.geometry.families import family_space
+    sp = family_space(p.get("family", "classic"))
+    return np.array([(float(p.get(k, v[2])) - v[0]) / (v[1] - v[0]) for k, v in sorted(sp.items())])
+
+
+def candidates(study_dir: Path, per_family: int, min_dist: float):
+    ev = [json.loads(x) for x in (study_dir / "evals.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+    ev = [e for e in ev if e.get("valid") and e.get("tag") != "D"]
+    ev.sort(key=lambda e: -e["score"])
+    out = []
+    for fam in ("classic", "lock", "wide"):
+        acc = []
+        for e in ev:
+            if e["family"] != fam:
+                continue
+            v = norm_vec(e["params"])
+            if all(np.linalg.norm(v - w) / np.sqrt(len(v)) >= min_dist for _, w in acc):
+                acc.append((e, v))
+            if len(acc) >= per_family:
+                break
+        out += [e for e, _ in acc]
+    return out
+
+
+def find_design(params):
+    from paperfold.surrogate import db
+    from paperfold.web.services import full_params
+    fam = params.get("family", "classic")
+    for d in db.list_designs():
+        dp = d.get("params")
+        if not isinstance(dp, dict) or dp.get("family", "classic") != fam:
+            continue
+        dp = full_params(dp)          # preset designs are stored without family / default parameters
+        if all((abs(float(dp.get(k, 1e9)) - v) < 1e-9) if isinstance(v, float) else dp.get(k, v) == v
+               for k, v in params.items() if k != "family"):
+            n = db.q("select count(*) n from cfd_runs where design_id=? and V=5.0 and beta=0 and status in "
+                     "('done','queued','running')", (d["id"],), one=True)["n"]
+            if n >= 4:
+                return d["id"]
+    return None
+
+
+def ensure_sweep(params, name, notes):
+    from paperfold.surrogate import db
+    did = find_design(params)
+    if did is not None:
+        return did, False
+    did = db.add_design(name, params, notes=notes)
+    for a in ALPHAS:
+        db.add_run(did, a, 0.0, 5.0, True, "acceptance", "rans_acceptance")
+    return did, True
+
+
+def run_cfd():
+    from paperfold.surrogate import db
+    from paperfold.surrogate import pipeline as pl
+    n = len(db.runs("queued"))
+    if n:
+        log(f"RANS: {n} queued runs")
+        pl.run_queue(None, parallel=2, procs=12, n_iter=600,
+                     progress=lambda f, m: log(f"RANS {f * 100:.0f}% {m}"))
+
+
+def elevator_for_shift(params, cm_shift, alpha):
+    """Elevator change that shifts Cm at (alpha, 5 m/s) by cm_shift, from the low-fi table (linear)."""
+    from paperfold.flight.aerotable import build_table
+    from paperfold.geometry.designs import build
+    from paperfold.geometry.families import family_space
+    from paperfold.model import PaperPlane
+    lo, hi = family_space(params.get("family", "classic"))["elevator"][:2]
+    e0 = float(params["elevator"])
+
+    def cm(e):
+        p = dict(params, elevator=e)
+        tab, _ = build_table(PaperPlane(build(p)), alphas=np.arange(-5, 25.01, 2.5), betas=np.array([-5.0, 0.0, 5.0]),
+                             speeds=np.array([4.0, 6.5]), n_modes=8)
+        return float(tab.coeffs(alpha, 0.0, 5.0)[4])
+
+    de = 3.0 if e0 + 3.0 <= hi else -3.0
+    slope = (cm(e0 + de) - cm(e0)) / de
+    if not np.isfinite(slope) or abs(slope) < 1e-5:
+        return e0, slope
+    e1 = float(np.clip(e0 + cm_shift / slope, lo, hi))
+    return e1, slope
+
+
+def accepted(r):
+    t = r.get("rans_trim")
+    return bool(r.get("valid")) and t is not None and t["sm"] >= MIN_MARGIN and 2.0 <= t["alpha"] <= 16.0
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--study", default=str(ROOT / "data" / "study_run5"))
+    ap.add_argument("--per-family", type=int, default=6)
+    ap.add_argument("--min-dist", type=float, default=0.05)
+    ap.add_argument("--final", type=int, default=4)
+    ap.add_argument("--workers", type=int, default=6)
+    a = ap.parse_args()
+    study_dir = Path(a.study)
+    os.environ["PAPERFOLD_STUDY_OUT"] = str(study_dir)
+    import multiprocessing as mp
+    from rans_anchor_check import check
+    from paperfold import study
+
+    out_json = study_dir / "report" / "acceptance.json"
+    state = json.loads(out_json.read_text()) if out_json.exists() else {}
+
+    # 1-2 candidates + sweeps
+    if "candidates" not in state:
+        cands = candidates(study_dir, a.per_family, a.min_dist)
+        rows = []
+        for k, e in enumerate(cands):
+            did, new = ensure_sweep(e["params"], f"accept_{e['family']}_{k:02d}",
+                                    f"RANS acceptance candidate, lofi score {e['score']:.2f}")
+            rows.append({"id": did, "family": e["family"], "lofi_score": e["score"], "params": e["params"],
+                         "lofi": {k2: e.get(k2) for k2 in ("distance", "worst", "gust_mean", "static_margin",
+                                                           "trim_alpha_5", "dists")}, "new_sweep": new})
+        state["candidates"] = rows
+        out_json.write_text(json.dumps(state, indent=1))
+        log(f"{len(rows)} candidates, {sum(r['new_sweep'] for r in rows)} new RANS sweeps")
+    run_cfd()
+
+    # 3 RANS-anchored, re-trimmed flights
+    if "screen" not in state:
+        ids = [r["id"] for r in state["candidates"]]
+        with mp.get_context("spawn").Pool(a.workers) as pool:
+            res = pool.starmap(check, [(i, True) for i in ids])
+        for r, c in zip(res, state["candidates"]):
+            r.update(family=c["family"], lofi_score=c["lofi_score"], params=c["params"], lofi=c["lofi"])
+        state["screen"] = res
+        out_json.write_text(json.dumps(state, indent=1))
+        for r in sorted(res, key=lambda r: -r.get("score_v2", 0)):
+            t = (r.get("anchored_trim") or {}).get("5.0")
+            log("screen %4d %-7s lofi %.2f -> retrimmed %.2f (dist %.1f worst %.1f gust %.1f) trim %s cm_shift %+.3f" % (
+                r["id"], r["family"], r["lofi_score"], r.get("score_v2", 0), r.get("distance", 0), r.get("worst", 0),
+                r.get("gust_mean", 0), "%.1f/%.0f%%" % (t["alpha"], 100 * t["sm"]) if t else "none", r.get("cm_shift", 0)))
+
+    # 4 foldable re-trimmed designs, own RANS sweep, flown without any shift
+    if "final" not in state:
+        ok = [r for r in state["screen"] if r.get("valid") and (r.get("anchored_trim") or {}).get("5.0")
+              and r["anchored_trim"]["5.0"]["sm"] >= MIN_MARGIN]
+        ok.sort(key=lambda r: -r["score_v2"])
+        fins = []
+        for r in ok[:a.final]:
+            alpha = r["raw_trim"]["5.0"]["alpha"]
+            e1, slope = elevator_for_shift(r["params"], r["cm_shift"], alpha)
+            p = dict(r["params"], elevator=e1)
+            lofi = study.evaluate(p)
+            did, _ = ensure_sweep(p, f"accept_retrim_{r['family']}_{r['id']}",
+                                  f"re-trimmed acceptance design (from design {r['id']}), elevator {e1:.2f}")
+            fins.append({"id": did, "from": r["id"], "family": r["family"], "params": p, "elevator_from": r["params"]["elevator"],
+                         "elevator": e1, "dCm_de": slope, "lofi": {k: lofi.get(k) for k in (
+                             "valid", "why", "score", "distance", "worst", "gust_mean", "static_margin", "trim_alpha_5", "dists")}})
+            log(f"final candidate {did} from {r['id']} ({r['family']}): elevator {r['params']['elevator']:.2f} -> {e1:.2f}, "
+                f"lofi score {lofi.get('score', 0):.2f} ({lofi.get('why')})")
+        state["final_designs"] = fins
+        out_json.write_text(json.dumps(state, indent=1))
+        run_cfd()
+        with mp.get_context("spawn").Pool(a.workers) as pool:
+            res = pool.starmap(check, [(f["id"], False) for f in fins])
+        for r, f in zip(res, fins):
+            r.update(f)
+            r["accepted"] = accepted(r)
+        res.sort(key=lambda r: (not r["accepted"], -r.get("score_v2", 0)))
+        state["final"] = res
+        state["champion"] = res[0] if res and res[0]["accepted"] else None
+        out_json.write_text(json.dumps(state, indent=1))
+    write_md(study_dir, state)
+
+
+def write_md(study_dir, state):
+    L = ["# RANS acceptance", "",
+         "Low-fidelity winners flown on their own RANS polar (5 m/s, alpha 0-16 deg). *Re-trimmed*: constant Cm shift "
+         "back to the low-fi trim angle (an elevator tweak). *Final*: the shift converted into a real elevator angle, "
+         "new RANS sweep, flown without any shift. Accepted = RANS-only stable trim, margin >= 3 %, valid flights.", "",
+         "## Screen (re-trimmed)", "",
+         "| id | family | low-fi score | re-trimmed score | mean | worst | gusts | trim / margin | Cm shift |",
+         "|---|---|---|---|---|---|---|---|---|"]
+    for r in sorted(state.get("screen", []), key=lambda r: -r.get("score_v2", 0)):
+        t = (r.get("anchored_trim") or {}).get("5.0")
+        L.append("| %d | %s | %.2f | %.2f | %.1f m | %.1f m | %.1f m | %s | %+.3f |" % (
+            r["id"], r["family"], r["lofi_score"], r.get("score_v2", 0), r.get("distance", 0), r.get("worst", 0),
+            r.get("gust_mean", 0), "%.1f° / %.0f %%" % (t["alpha"], 100 * t["sm"]) if t else "none", r.get("cm_shift", 0)))
+    L += ["", "## Final (foldable re-trimmed designs, own RANS sweep, no shift)", "",
+          "| id | from | family | elevator | RANS trim / margin | score | mean | worst | gusts | accepted |",
+          "|---|---|---|---|---|---|---|---|---|---|"]
+    for r in state.get("final", []):
+        t = r.get("rans_trim")
+        L.append("| %d | %d | %s | %.1f° → %.1f° | %s | %.2f | %.1f m | %.1f m | %.1f m | %s |" % (
+            r["id"], r["from"], r["family"], r["elevator_from"], r["elevator"],
+            "%.1f° / %.0f %%" % (t["alpha"], 100 * t["sm"]) if t else "none", r.get("score_v2", 0),
+            r.get("distance", 0), r.get("worst", 0), r.get("gust_mean", 0), "yes" if r["accepted"] else "no"))
+    c = state.get("champion")
+    L += ["", "**Champion:** " + (f"design {c['id']} ({c['family']}), score {c['score_v2']:.2f}, mean {c['distance']:.1f} m"
+                                  if c else "none accepted")]
+    (study_dir / "report" / "acceptance.md").write_text("\n".join(L) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

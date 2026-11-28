@@ -84,6 +84,46 @@ check `data/logs/train_loop_3.log` and the Train page.
   outlines, shadows); `pl.render()` is required before screenshots when only the camera moves.
 * Suno soundtrack prompts: `<promo>/soundtrack_prompts/`; `scripts/add_soundtrack.py` muxes music under a video.
 
+* Study run 5 (`data/study_run5`, restarted 2026-11-27 21:12): score v2 includes gust distance; **static stability
+  required** (stable trim at 2–16°, margin ≥ 3 % at 5 and 6.5 m/s — run 4's champion was statically unstable and
+  flew a pitch-up transient); seeded with run 4's best designs; AL candidates pre-screened with
+  `pipeline.divergence_speed` (`propose(min_divergence_speed=12)`). Lesson: a distance score over a 4-s flight does
+  not imply a stable glider — always check trim and static margin of optimised designs.
+* `AeroTable.trim(V, a_lo, a_hi)` now returns the lowest stable trim with CL > 0 in [-5, 30]° (it used to scan from
+  -30° and could return an inverted trim); `trims()` lists all, `static_margin(alpha, V)` = -dCm/dCL.
+* Promo text: never use VTK `add_text` / long matplotlib titles in videos — they overflowed the frame. Use
+  `paperfold/viz/overlay.py` (`caption`, `card`, `draw_text` fit text into a box). `foldrender.fold_frames` yields
+  raw frames + caption; the fold camera tracks the paper (landscape sheets). Layer offsets: flat-folded
+  topological heights (`step_heights`) chain to 30+ levels — only use them while the sheet is flat; for the shaped
+  3D plane use `shape_heights` (per coplanar group), otherwise wings/flaps separate visibly ("disintegrated"). VTK prints harmless SSAO shader
+  errors ("vertexVC") when lines are rendered with SSAO on.
+* `scripts/study_pdf.py --study data/study_run5` writes the PDF study report (methods, meshes, CFD set-up and
+  convergence, validation, results, lessons, conclusions) to `<promo>/final/paperFold_study_report.pdf`; figures in
+  `<study>/report/pdf_fig/`; needs the optional dependency `report` (reportlab). Text is generated from the data —
+  re-read the conclusions after a new study.
+* **Run 5 lesson – low-fi static margins are not certifiable:** the run-5 hall of fame (all wide gliders, AR ≈ 3)
+  was stable only through the aero table's post-stall blend (`_stall_blend`, logistic width 4° → ~25 % flat-plate
+  weight at 11°); RANS: CL linear to 16°, Cm about the CG nose-up from 4–16° → neutral; flown on its RANS polar the
+  "winner" stalls after < 1 m. VLM–RANS Cm offsets (0.01–0.03) exceed the margins being designed for. Never crown a
+  design without `scripts/rans_acceptance.py` (stage F). The stall onset for AR ≈ 3 wings should be calibrated
+  against RANS (open).
+* `AeroTable.add_correction` now weights the surrogate increment by (1 − stall weight): ΔC is learnt against the VLM
+  *without* the blend; unweighted it counted separation twice (run 5 stage D used the unweighted version).
+  Corrected tables cached in `data/tables` with that bug were deleted. With ~410 RANS runs the gate opened for CZ, Cm.
+* `paperfold/flight/anchor.py`: `rans_points`, `rans_trim` (stable trim from RANS points alone), `anchor_table`
+  (shift a table onto a design's RANS sweep, optional elevator re-trim); `services.run_flight(..., anchor=...)`.
+  The arrow preset in the DB (design 4) has elevator 5° (presets retuned later to 3°) – compare against that one.
+* **CFD surfaces had no elevator deflection (found 2026-11-28):** `prepare_run` wrote the STL from the VLM lattice,
+  where elevator flaps are merged flat into the wing (only the normals rotate, `_merge_flaps`). Every RANS run of a
+  design with elevator flaps since run 3 simulated an undeflected elevator (design 189: Cm(0°) −0.003 flat vs +0.012
+  deflected). Fix: `panels.deflect_flaps(lat0, P)` rotates flap panel corners about the hinge for the CFD surface;
+  new runs carry `extra.flap_geometry = 1`. `scripts/mark_flatflap_runs.py` relabelled the 499 affected runs (226 designs)
+  `status='flatflap'` (kept on disk, excluded from all 'done' queries; DB backup `data/paperfold_backup_20261128_preflatflap.db`).
+  The run-4 "RANS verification", the old VLM–RANS RMS numbers and the GP trained before that date are invalid.
+  Lesson: check that the high-fidelity geometry is the same object as the low-fidelity one (diff the STL).
+* `scripts/final_video.py` (+ `--preview` PNG per second in data/shots) is the final long-form video;
+  `scripts/add_soundtrack.py` chains tracks with crossfades at chapter times (`--chapters ... --switch-chapters`).
+
 ## Known limitations / small issues
 * VLM lattice of vertical surfaces (winglets, keel) uses the same in-plane η orientation on both sides, so
   the discretisation is not exactly mirror symmetric → |CY| ~ 0.01 at β = 0 for some designs. Flight tables

@@ -1,9 +1,16 @@
 # The search for the ultimate paper airplane (`paperfold/study.py`)
 
-Long-running, resumable study (`uv run python -m paperfold.study --hours 22 --workers 6`).
-State: `data/study/state.json`, every evaluation: `data/study/evals.jsonl`, log: `data/study/study.log`,
-report: `data/study/report/` (copied with a comparative flight video to `<promo>/study/`).
-Re-running the command resumes at the recorded stage.
+Long-running, resumable study:
+
+```
+uv run python -m paperfold.study --hours 20 --workers 4 --out data/study_run5 --score v2 --seed-from data/study_run4
+```
+
+State: `<out>/state.json`, every evaluation: `<out>/evals.jsonl`, log: `<out>/study.log`,
+report: `<out>/report/` (copied with a comparative flight video to `<promo>/<out folder name>/`).
+Re-running the same command resumes at the recorded stage. `--seed-from` adds the 15 best designs per family
+of an earlier study to the stage-A seeds (re-scored with the current score). Runs on record:
+`data/study_run4` (score v1, results in STUDY_RESULTS.md), `data/study_run5` (score v2).
 
 ## Design space
 
@@ -23,14 +30,57 @@ empty fold) are invalid.
 
 Three standard throws from 1.8 m (6.5 m/s at 3°, 5 m/s at 0°, 8 m/s at 6°) with the 6-DOF simulator on
 an elastic-VLM aero table (α −30…50°, all-quadrant flat-plate model outside):
-`score = 0.6 · mean distance + 0.4 · worst distance` (0 if any throw tumbles, diverges or drifts > 5 m).
-Stage D adds gust robustness (σ = 0.4 m/s, 3 seeds) and the quality-gated surrogate correction.
+* score **v1** (run 4): `0.6 · mean distance + 0.4 · worst distance`
+* score **v2** (run 5, default): `0.45 · mean + 0.25 · worst + 0.30 · gust distance`, where the gust distance is the
+  mean of the 6.5 m/s throw in three gust realisations (σ = 0.4 m/s, L = 3 m). Run 4 showed that designs which win
+  calm-air distance by climbing steeply and diving lose 50–65 % of it in gusts; v2 makes robustness part of the search.
+
+0 if any calm throw tumbles, diverges, drifts > 5 m or gains energy, or if the wing diverges aeroelastically
+below 12 m/s. Stage D re-ranks with the quality-gated surrogate correction.
+
+**Static stability (run 5+, `--no-stability` to disable):** a design is valid only with a statically stable pitch
+trim (Cm = 0, dCm/dα < 0, CL > 0) at 2–16° and a static margin −dCm/dCL ≥ 3 % of the reference chord, at both
+5 m/s and 6.5 m/s (from the elastic aero table the flight simulator uses). Run 4's champion failed this: its Cm
+rises with α up to ~15° (RANS agrees: flat / rising Cm), its only stable trim is near stall, and its 16.3 m came
+from a 4-s pitch-up transient rather than a glide. Run 4's #2–#5 pass with ~8 % margin. Run 5 was restarted with
+the rule after 2,360 evaluations (`data/study_run5_aborted_unstable`). In a random sample ~1 in 6 classic, ~1 in 5
+lock and 0 in 10 wide designs pass: straight wings with the CG of an unweighted sheet have no stable trim.
 
 ## Stages
 
 A explore (LHS per family + presets) → B optimise ((1+λ)-ES, 5 starts × 20 generations × λ = 6 per family)
-→ C verify (RANS α-sweeps of the hall of fame, active learning around it, GP retraining) → D re-rank →
-E report (charts, hall of fame, crease templates, comparative flight video).
+→ C verify (RANS α-sweeps of the hall of fame, active learning around it, GP retraining; active-learning designs
+are pre-screened for aeroelastic divergence < 12 m/s — a third of run 4's AL runs were wasted on such designs)
+→ D re-rank →
+E report (charts, hall of fame, crease templates, comparative flight video)
+→ **F RANS acceptance** (separate script, run after E):
+
+```
+uv run python scripts/rans_acceptance.py --study data/study_run5      # ~2 h, resumable (acceptance.json)
+uv run python scripts/rans_anchor_check.py [--retrim] [--ids ...]     # any designs with a RANS alpha sweep
+```
+
+Run 5 showed that the low-fidelity static margin is not trustworthy at the few-percent level: the wide-glider hall
+of fame was "stable" only through the table's post-stall blend (logistic weight ~25 % at 11° for AR ≈ 3), while RANS
+gives a linear lift curve to 16° and a nose-up Cm from 4° to 16° — neutral or unstable. Stage F takes the best
+distinct designs of every family, runs RANS α-sweeps (0–16°, 5 m/s), flies them on their RANS-anchored tables
+(`paperfold.flight.anchor`: table shifted onto the RANS CX/CZ/Cm, constant Cm shift = elevator re-trim back to the
+low-fi trim angle), converts the best re-trims into real elevator angles, sweeps those designs in RANS and flies them
+without any shift. Champion = best design with a stable trim in the RANS points alone (≥ 3 % margin) and valid
+flights. `final_video.py` and `study_pdf.py` use the accepted champion and RANS-anchored flights when
+`<study>/report/acceptance.json` exists.
+
+**Where the surrogate is trained and used:** A and B run on low fidelity only (VLM + paper shell + 6-DOF). The GP
+surrogate (ΔC = RANS − VLM) is *trained* in C, after the hall-of-fame RANS sweeps and after every active-learning
+round, and *used* twice: in C to choose the next RANS runs (active learning) and in D to correct the aero tables of
+the re-ranked designs (only coefficients that pass the quality gate). F deliberately uses each design's RANS points
+directly, without the surrogate.
+
+**CFD geometry fix (2026-11-28):** the RANS surface used to be the VLM lattice, in which elevator flaps lie flat in
+the wing plane (the VLM only rotates their normals). All RANS runs of designs with elevator flaps before that date
+simulated an undeflected elevator and are relabelled `status='flatflap'` (`scripts/mark_flatflap_runs.py`). The CFD
+surface now gets the real deflection (`paperfold.aero.panels.deflect_flaps`). Run 5's stage C/D therefore trained and
+used a GP on wrong data; stage F was re-run with flap-correct RANS sweeps.
 
 ## Early observations (before the study)
 

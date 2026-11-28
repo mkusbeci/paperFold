@@ -136,3 +136,52 @@ def test_surrogate_encoding_families():
     b = encode({"family": "wide"}, 5, 0, 5)
     c = encode({}, 5, 0, 5)
     assert len(a) == len(b) == len(c) and not np.allclose(a, b)
+
+
+# ---------------------------------------------------------------- multi-fidelity tables
+def _toy_table(a_st=14.0):
+    from paperfold.flight.aerotable import AeroTable
+    al = np.arange(-10, 30.01, 2.0)
+    C = np.zeros((6, len(al), 2, 2))
+    C[2] = (-0.05 * al)[:, None, None]               # CZ = -CL
+    C[4] = (0.002 * al)[:, None, None]               # unstable: Cm rises with alpha
+    z = np.zeros((6, len(al)))
+    return AeroTable(al, np.array([0.0, 10.0]), np.array([5.0, 10.0]), C, z, z, z, np.zeros((len(al), 1, 0)), 0.02, 0.2, 0.1,
+                     0.005, np.zeros(3), np.eye(3) * 1e-5, np.zeros(6), {"alpha_stall": a_st})
+
+
+def test_correction_weighted_by_attached_flow():
+    """The surrogate increment (RANS - VLM without stall blend) must fade out where the stall blend takes over."""
+    from paperfold.flight.aerotable import _stall_weight
+    tab = _toy_table()
+    dC = np.zeros_like(tab.C)
+    dC[4] = -0.02
+    tab.add_correction(dC)
+    w = _stall_weight(tab.alpha, 14.0)
+    assert np.allclose(tab.C[4, :, 0, 0], 0.002 * tab.alpha - 0.02 * (1 - w))
+    assert abs(tab.C[4, -1, 0, 0] - 0.002 * 30) < 0.003      # deep stall: blend only
+
+
+def test_rans_anchor_and_trim():
+    from paperfold.flight.anchor import anchor_table, rans_trim
+    tab = _toy_table()
+    pts = {a: {"CX": 0.0, "CZ": -0.05 * a, "CL": 0.05 * a, "Cm": 0.01 - 0.002 * a} for a in (0.0, 4.0, 8.0, 12.0, 16.0)}
+    t = rans_trim(pts)
+    assert t is not None and abs(t["alpha"] - 5.0) < 1e-6 and abs(t["sm"] - 0.04) < 1e-6
+    shift = anchor_table(tab, pts, retrim_alpha=8.0)
+    assert abs(tab.coeffs(8.0, 0.0, 5.0)[4]) < 1e-9 and abs(shift - 0.006) < 1e-9
+    assert rans_trim({a: dict(p, Cm=0.01 + 0.001 * a) for a, p in pts.items()}) is None
+
+
+def test_cfd_surface_has_deflected_elevator():
+    """The VLM keeps elevator flaps in the wing plane; the CFD surface must carry the real deflection."""
+    from paperfold.aero.panels import deflect_flaps, envelope_surfaces, lattice
+    from paperfold.web.services import full_params
+    dz = {}
+    for e in (5.0, 15.0):
+        lat = lattice(envelope_surfaces(PaperPlane(build(full_params({**PRESETS["arrow"], "elevator": e})))))
+        P = deflect_flaps(lat)
+        moved = np.abs(P - lat.P).max(axis=(1, 2)) > 1e-6
+        assert moved.any() and (~moved).sum() > 0.8 * len(moved)      # only the flaps move
+        dz[e] = (P - lat.P)[..., 2].max()                              # geometry z up: up-elevator raises the TE
+    assert dz[5.0] > 5e-4 and dz[15.0] / dz[5.0] == pytest.approx(np.sin(np.radians(15)) / np.sin(np.radians(5)), rel=0.1)

@@ -24,6 +24,7 @@ paperfold-gui = "paperfold.web.app:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+report = ["reportlab>=4.0"]
 
 [tool.uv]
 package = true

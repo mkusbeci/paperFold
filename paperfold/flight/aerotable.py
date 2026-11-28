@@ -96,22 +96,45 @@ class AeroTable:
         Cy = -CX * np.cos(a) * np.sin(b) + CY * np.cos(b) - CZ * np.sin(a) * np.sin(b)
         return {"CL": CL, "CD": CD, "CY": Cy}
 
-    def trim(self, V: float) -> dict | None:
-        """Static pitch trim (Cm = 0, dCm/dalpha < 0) at beta = 0 for speed V."""
-        a = np.linspace(self.alpha[0], self.alpha[-1], 400)
+    def static_margin(self, alpha: float, V: float, da: float = 1.0) -> float:
+        """Static margin -dCm/dCL (fraction of the reference chord) at alpha, beta = 0, from the table."""
+        cm1, cm2 = self.coeffs(alpha - da, 0.0, V)[4], self.coeffs(alpha + da, 0.0, V)[4]
+        cl1, cl2 = self.wind_coeffs(alpha - da, 0, V)["CL"], self.wind_coeffs(alpha + da, 0, V)["CL"]
+        return float(-(cm2 - cm1) / (cl2 - cl1)) if abs(cl2 - cl1) > 1e-6 else float("nan")
+
+    def trims(self, V: float, a_lo: float = -5.0, a_hi: float = 30.0) -> list[dict]:
+        """All statically stable pitch trims (Cm = 0, dCm/dalpha < 0, CL > 0) at beta = 0 in [a_lo, a_hi]."""
+        a = np.linspace(max(a_lo, self.alpha[0]), min(a_hi, self.alpha[-1]), 400)
         cm = np.array([self.coeffs(x, 0.0, V)[4] for x in a])
+        out = []
         for i in range(len(a) - 1):
             if cm[i] > 0 >= cm[i + 1]:
                 at = a[i] + (a[i + 1] - a[i]) * cm[i] / (cm[i] - cm[i + 1])
                 w = self.wind_coeffs(at, 0, V)
-                return {"alpha": float(at), "CL": float(w["CL"]), "CD": float(w["CD"]),
-                        "LD": float(w["CL"] / w["CD"]) if w["CD"] > 0 else None,
-                        "V_glide": float(np.sqrt(2 * self.mass * 9.81 / (RHO * self.S * max(w["CL"], 1e-3))))
-                        if w["CL"] > 0 else None}
-        return None
+                if w["CL"] <= 0:
+                    continue
+                out.append({"alpha": float(at), "CL": float(w["CL"]), "CD": float(w["CD"]),
+                            "LD": float(w["CL"] / w["CD"]) if w["CD"] > 0 else None,
+                            "V_glide": float(np.sqrt(2 * self.mass * 9.81 / (RHO * self.S * max(w["CL"], 1e-3)))),
+                            "sm": self.static_margin(at, V)})
+        return out
+
+    def trim(self, V: float, a_lo: float = -5.0, a_hi: float = 30.0) -> dict | None:
+        """Lowest-alpha statically stable trim with positive lift in the flying range (None if there is none).
+        (Before 2026-11-27 this scanned from -30 deg and could return an inverted trim, e.g. -20 deg.)"""
+        t = self.trims(V, a_lo, a_hi)
+        return t[0] if t else None
 
     def add_correction(self, dC: np.ndarray, source: str = "surrogate"):
-        """Add a multi-fidelity increment dC of shape (6, na, nb, nv)."""
+        """Add a multi-fidelity increment dC of shape (6, na, nb, nv).
+
+        dC is learnt as RANS - elastic VLM *without* the post-stall blend, so it belongs to the attached-flow part:
+        table = (1-w) VLM + w FP  ->  corrected = (1-w)(VLM + dC) + w FP = table + (1-w) dC.  Adding dC unweighted
+        counted separation twice at high alpha (run 5: corrected Cm made a RANS-neutral design look 16 % stable)."""
+        a_st = self.meta.get("alpha_stall")
+        if a_st is not None:
+            w = _stall_weight(np.asarray(self.alpha, dtype=float), float(a_st))
+            dC = dC * (1.0 - w)[None, :, None, None]
         self.C = self.C + dC
         self.meta.setdefault("corrections", []).append(source)
 

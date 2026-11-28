@@ -67,6 +67,61 @@ def step_heights(params, final_engine) -> dict:
     return out
 
 
+def shape_heights(eng, T: dict, model=None, ang_tol: float = 0.9995, dist_tol: float = 1e-3) -> np.ndarray:
+    """Stacking heights for a 3D (shaped) pose: only facets that are coplanar AND overlapping in 3D are stacked.
+
+    The flat-folded heights (``step_heights``) chain through the whole sheet (30+ levels on 12-fold designs);
+    applied in the opened 3D shape they push wings, keel and flaps millimetres apart ("disintegrated" paper).
+    Here facets are grouped by their 3D plane (same flat-up normal, plane distance < dist_tol) and heights
+    are computed per group from the layer order, so offsets stay a few levels deep."""
+    from shapely.geometry import Polygon
+    n_fac = len(eng.facets)
+    info = []
+    for fi, f in enumerate(eng.facets):
+        M = T.get(fi)
+        if M is None:
+            info.append(None)
+            continue
+        M = model @ M if model is not None else M
+        sgn = -1.0 if f.flipped else 1.0
+        nrm = sgn * M[:3, 2] / np.linalg.norm(M[:3, 2])
+        xy = np.asarray(f.poly.exterior.coords)[:-1]
+        P = (np.c_[xy, np.zeros(len(xy)), np.ones(len(xy))] @ M.T)[:, :3]
+        info.append((nrm, float(nrm @ P.mean(0)), P))
+    parent = list(range(n_fac))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    for i in range(n_fac):
+        for j in range(i + 1, n_fac):
+            if info[i] is None or info[j] is None:
+                continue
+            ni, di, _ = info[i]
+            nj, dj, _ = info[j]
+            if ni @ nj > ang_tol and abs(di - dj) < dist_tol:
+                parent[find(i)] = find(j)
+    h = np.zeros(n_fac, int)
+    groups = {}
+    for i in range(n_fac):
+        if info[i] is not None:
+            groups.setdefault(find(i), []).append(i)
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        n = info[members[0]][0]
+        u = np.cross(n, [1.0, 0, 0] if abs(n[0]) < 0.9 else [0, 1.0, 0])
+        u /= np.linalg.norm(u)
+        v = np.cross(n, u)
+        polys = [Polygon(np.c_[info[m][2] @ u, info[m][2] @ v]).buffer(0) for m in members]
+        hh = _heights(polys, np.array([eng.facets[m].layer for m in members]))
+        for m, x in zip(members, hh):
+            h[m] = x
+    return h
+
+
 class FoldScene:
     def __init__(self, plane, gap: float = 5e-4, window=(1920, 1080), shadows: bool = True, ssao: bool = True,
                  table: bool = True):
@@ -106,7 +161,9 @@ class FoldScene:
         pl = self.pl
         pl.set_background("#2a3038", top="#5d6f84")
         if table:
-            self.table = pl.add_mesh(pv.Plane(center=(0.105, 0.15, -0.012), direction=(0, 0, 1), i_size=0.75, j_size=0.65),
+            cx, cy, ext = eng.width / 2, eng.height / 2, max(eng.width, eng.height)
+            self.table = pl.add_mesh(pv.Plane(center=(cx, cy, -0.012), direction=(0, 0, 1), i_size=4.5 * ext,
+                                              j_size=4.0 * ext),
                                      color="#7a5a40", ambient=0.25, specular=0.05)
         actor = pl.add_mesh(self.poly, color=FRONT, ambient=0.18, diffuse=0.85, specular=0.12, specular_power=20,
                             smooth_shading=False)
@@ -172,9 +229,8 @@ class FoldScene:
         return self.pl.screenshot(return_img=True)
 
 
-def render_fold_video_v2(params, name="", out_dir=None, fps=30, sec_per_fold=1.8, turntable_sec=6.0,
-                         window=(1920, 1080), progress=None) -> dict:
-    import imageio.v2 as imageio
+def fold_frames(params, fps=30, sec_per_fold=1.8, turntable_sec=6.0, window=(1920, 1080), turntable_radius=0.55):
+    """Yield (rgb frame, caption) for the fold sequence + final turntable (no text drawn on the frames)."""
     from ..geometry.designs import build
     from ..geometry.kinematics import solve_pose
     from ..model import PaperPlane
@@ -183,59 +239,83 @@ def render_fold_video_v2(params, name="", out_dir=None, fps=30, sec_per_fold=1.8
     eng = plane.engine
     sc = FoldScene(plane, window=window)
     pl = sc.pl
-    n_f = len(eng.fold_steps())
-    H = step_heights(sv.full_params(params), eng)
     fsteps = eng.fold_steps()
+    n_f = len(fsteps)
+    H = step_heights(sv.full_params(params), eng)
     gap = 4e-4
-    steps = [eng.steps[k] for k in eng.fold_steps()]
+    shape_gap = 1.5e-4
+    Hs = shape_heights(eng, plane.pose.T)
+    steps = [eng.steps[k] for k in fsteps]
+    nfold = int(sec_per_fold * fps * (n_f + 1))
+    foc = dist = None
+    try:
+        for k in range(nfold):
+            p = (n_f + 1) * k / max(nfold - 1, 1)
+            if p <= n_f:
+                pose = solve_pose(eng, plane.design.root_pt, links=plane.links, progress=min(p, n_f - 1e-6))
+                i = min(int(p), n_f - 1)
+                txt = f"step {i + 1}/{n_f}:  {steps[i].name}  ({steps[i].fold_type} fold)"
+            else:
+                f = min(1.0, p - n_f)
+                ang = {s: 180 + (eng.steps[s].angle - 180) * f for s in fsteps}
+                pose = solve_pose(eng, plane.design.root_pt, links=plane.links, angles=ang, progress=n_f)
+                txt = "shape it: open the wings, set dihedral and elevators"
+            done = min(int(p), n_f)                     # folds completed -> stacking of that state
+            z = H[fsteps[done - 1]] * gap if done > 0 else np.zeros(len(eng.facets))
+            if p <= n_f:
+                sc.update(pose.T, zworld=z, local_offsets=False)
+            else:       # shaping: flat-sheet offsets blend out, 3D coplanar-group offsets blend in
+                sc.update(pose.T, zworld=z * (1 - f), zlocal=Hs * shape_gap * f)
+            # camera: gentle orbit, following the (shrinking) paper so landscape sheets stay in frame
+            P_ = sc.poly.points
+            P_ = P_[np.isfinite(P_).all(1)]
+            cen = 0.5 * (P_.min(0) + P_.max(0))
+            diag = float(np.linalg.norm((P_.max(0) - P_.min(0))[:2]))
+            foc = cen if foc is None else 0.92 * foc + 0.08 * cen
+            dist = max(0.28, 1.45 * diag) if dist is None else 0.92 * dist + 0.08 * max(0.28, 1.45 * diag)
+            a = -1.25 + 0.35 * np.sin(np.pi * k / nfold)
+            R = dist / np.sqrt(1 + 0.86 ** 2)
+            pl.camera_position = [(foc[0] + R * np.cos(a), foc[1] + R * np.sin(a), foc[2] + 0.86 * R), tuple(foc),
+                                  (0, 0, 1)]
+            yield sc.shot(), txt
+        # turntable in the flight frame: final-state stacking heights along each facet's own normal
+        sc.table.SetVisibility(False)
+        try:
+            pl.disable_shadows()
+        except Exception:
+            pass
+        sc.update(plane.pose.T, model=plane.align, zlocal=Hs * shape_gap)
+        c = np.nanmean(sc.poly.points, axis=0)
+        nt = int(turntable_sec * fps)
+        for k in range(nt):
+            a = 2 * np.pi * k / nt
+            pl.camera_position = [(c[0] + turntable_radius * np.cos(a), c[1] + turntable_radius * np.sin(a),
+                                   c[2] + 0.44 * turntable_radius), tuple(c), (0, 0, 1)]
+            txt = (f"{plane.mass * 1e3:.2f} g  ·  span {plane.extents()['span'] * 1e3:.0f} mm  ·  "
+                   "front of the sheet cream, back blue")
+            yield sc.shot(), txt
+    finally:
+        pl.close()
+
+
+def render_fold_video_v2(params, name="", out_dir=None, fps=30, sec_per_fold=1.8, turntable_sec=6.0,
+                         window=(1920, 1080), progress=None) -> dict:
+    import imageio.v2 as imageio
+    from ..web import services as sv
+    from .overlay import caption
     out_dir = Path(out_dir or sv.PROMO_DIR)
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"paperfold_fold_v2_{(name or 'design').replace(' ', '_')}_{int(time.time())}.mp4"
     w = imageio.get_writer(str(path), fps=fps, codec="libx264", quality=8, macro_block_size=8)
-    cap = None
-    nfold = int(sec_per_fold * fps * (n_f + 1))
-    for k in range(nfold):
-        p = (n_f + 1) * k / max(nfold - 1, 1)
-        if p <= n_f:
-            pose = solve_pose(eng, plane.design.root_pt, links=plane.links, progress=min(p, n_f - 1e-6))
-            i = min(int(p), n_f - 1)
-            txt = f"step {i + 1}/{n_f}:  {steps[i].name}  ({steps[i].fold_type} fold)"
-        else:
-            f = min(1.0, p - n_f)
-            ang = {s: 180 + (eng.steps[s].angle - 180) * f for s in eng.fold_steps()}
-            pose = solve_pose(eng, plane.design.root_pt, links=plane.links, angles=ang, progress=n_f)
-            txt = "shape it: open the wings, set dihedral and elevators"
-        done = min(int(p), n_f)                     # folds completed -> stacking of that state
-        z = H[fsteps[done - 1]] * gap if done > 0 else np.zeros(len(eng.facets))
-        sc.update(pose.T, zworld=z, local_offsets=False)
-        # camera: gentle orbit around the sheet, slightly lower as the plane grows
-        a = -1.25 + 0.35 * np.sin(np.pi * k / nfold)
-        pl.camera_position = [(0.105 + 0.42 * np.cos(a), 0.14 + 0.42 * np.sin(a), 0.36), (0.105, 0.14, 0.0), (0, 0, 1)]
-        if cap is not None:
-            pl.remove_actor(cap)
-        cap = pl.add_text(txt, position=(30, window[1] - 60), font_size=18, color="white")
-        w.append_data(sc.shot())
-        if progress and k % 15 == 0:
-            progress(k / nfold, txt)
-    # turntable in the flight frame: final-state stacking heights along each facet's own normal
-    sc.table.SetVisibility(False)
-    try:
-        pl.disable_shadows()
-    except Exception:
-        pass
-    sc.update(plane.pose.T, model=plane.align, zlocal=H[fsteps[-1]] * 3e-4)
-    c = np.nanmean(sc.poly.points, axis=0)
-    nt = int(turntable_sec * fps)
-    pl.remove_actor(cap)
-    cap = pl.add_text("one A4 sheet · no glue · front of the sheet cream, back blue", position=(30, window[1] - 60),
-                      font_size=16, color="white")
-    for k in range(nt):
-        a = 2 * np.pi * k / nt
-        pl.camera_position = [(c[0] + 0.55 * np.cos(a), c[1] + 0.55 * np.sin(a), c[2] + 0.24), tuple(c), (0, 0, 1)]
-        w.append_data(sc.shot())
+    n = 0
+    title = f"Folding the {name}" if name else "Folding"
+    for img, txt in fold_frames(params, fps, sec_per_fold, turntable_sec, window):
+        w.append_data(caption(img, title, txt, brand="paperFold"))
+        n += 1
+        if progress and n % 15 == 0:
+            progress(min(0.99, n / 600), txt)
     w.close()
-    pl.close()
-    return {"path": str(path), "frames": nfold + nt}
+    return {"path": str(path), "frames": n}
 
 
 def still(params, progress_value: float, out_png: str, window=(1600, 900), **scene_kw):

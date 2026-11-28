@@ -1,9 +1,75 @@
-# Study results – the ultimate paper airplane (run 4, 2026-11-27)
+# Study results – the ultimate paper airplane (run 5, 2026-11-28)
+
+5,176 evaluations (1,611 valid: foldable, aeroelastically sound, statically stable with ≥ 3 % margin, all flights
+valid) over three families, score v2 = 0.45 mean + 0.25 worst + 0.30 gust distance. Study: `data/study_run5`
+(stages A–E, 11.7 h), RANS acceptance (stage F): `data/study_run5/report/acceptance.md`. Full PDF report:
+`<promo>/final/paperFold_study_report.pdf`.
+
+## Low-fidelity ceilings (stages A–D)
+
+| family | evaluated | valid | best score |
+|---|---|---|---|
+| classic (arrow-type) | 1,821 | 613 | 13.06 |
+| Nakamura lock | 1,817 | 546 | 12.99 |
+| wide glider | 1,538 | 452 | 14.73 |
+
+The whole low-fidelity hall of fame was wide gliders (AR ≈ 3). They were "stable" only through the aero table's
+post-stall blend; in RANS their Cm stays nose-up to 16° and, flown on their own RANS polar, they score 0.9–2.7
+(design 174, low-fi 14.73 → 0.92). All six wide candidates fail.
+
+## RANS acceptance (stage F, flap-correct CFD)
+
+18 candidates (best distinct designs per family) + the arrow got RANS α-sweeps (0–16°, 5 m/s) and were flown on
+RANS-anchored tables with an elevator re-trim; the best four were rebuilt with the real elevator angle (slit
+limit 15°), swept again and flown with no shift. Accepted = stable trim from the RANS points alone (≥ 3 %).
+
+| design | family | elevator | RANS trim / margin | score | mean | worst | gusts |
+|---|---|---|---|---|---|---|---|
+| **315** (from 298) | Nakamura lock | 10° → 15° | 6.9° / 14 % | **15.22** | 15.3 m | 12.2 m | 17.6 m |
+| 316 (from 190) | Nakamura lock | 9.9° → 15° | 7.8° / 11 % | 15.19 | 14.9 m | 13.6 m | 17.0 m |
+| 314 (from 296) | Nakamura lock | 9.8° → 15° | 6.9° / 13 % | 14.96 | 15.1 m | 11.7 m | 17.5 m |
+| 313 (from 295) | classic | 11.9° → 12.8° | 5.2° / 7 % | 13.66 | 13.3 m | 10.8 m | 16.6 m |
+| arrow (design 4) | classic preset | 5° | 4.9° / 16 % | 8.90 | 9.0 m | 5.3 m | 11.7 m |
+
+**Champion: design 315, Nakamura lock on a portrait sheet** – lock angle 35°, lock fraction 0.12, shallow keel
+(11/12 mm), slight anhedral (−1.6°), no winglets, elevator slits 22 × 17 mm at 15° up. Throws 16.5 / 12.2 / 17.2 m,
++70 % mean distance vs the arrow on the same footing (both on their own RANS sweeps).
+
+## CFD geometry error found in stage F
+
+The RANS surface was exported from the vortex lattice, where elevator flaps stay flat in the wing plane (the VLM
+only rotates their normals). Every RANS run of a design with elevator slits before 2026-11-28 simulated an
+undeflected elevator: 499 runs (226 designs) relabelled `flatflap`; 178 valid runs remain. Fix:
+`panels.deflect_flaps`. On 91 paired cases (19 designs) the VLM − RANS RMS fell CL 0.061 → 0.050,
+CD 0.016 → 0.015, Cm 0.028 → 0.019 (Cm bias +0.021 → +0.012). With the flat elevator the lock finalists had no RANS
+trim at all; with the real geometry all four pass. Run 5's stage C/D surrogate (trained on 410 runs, mostly flat
+elevators) is therefore not trusted; retrained on the 173 clean runs only ΔCY passes the quality gate.
+
+## Lessons
+
+* Low-fidelity static margins of a few percent are below the VLM–RANS Cm error: never crown a design without
+  RANS acceptance on its own polar.
+* The stall blend of the aero table starts too early for AR ≈ 3 wings and created artificial stability – calibrate
+  the stall onset against RANS.
+* Two models that share geometry code share its bugs: diff the high-fidelity geometry against the design (here:
+  two STLs with elevator 10° vs 15° differed by 0.5 mm).
+* The elevator authority of 15° slits is the limiting factor for the lock designs (the re-trim wanted more).
+
+---
+
+# Run 4 (2026-11-27, superseded)
 
 5,131 evaluations (4,368 valid) over three families (classic / Nakamura lock / wide glider, portrait or landscape
 sheet), 15 evolution-strategy optimisations, 96 RANS verification runs + 6 active-learning rounds (260 valid RANS
 runs in the database), gust re-ranking. Full report: `data/study/report/report.md` (copied to the promo folder
 `study/`). Earlier runs were aborted because the optimiser exploited model bugs (see CLAUDE.md).
+
+> **Correction (2026-11-27, after the study):** the run-4 winner below is **statically unstable in pitch**. In its
+> elastic aero table Cm rises with α from 0° to ~15° (neutral point ~4 % of the chord ahead of the CG; the RANS
+> α-sweep shows flat / rising Cm too), its only stable trim is near stall (~19°), and its 16.3 m flight is a 4-s
+> pitch-up transient (α drifts 6° → 16°), not a steady glide. The score did not test stability. Run 4's #2–#5 are
+> stable (~8 % margin). Run 5 (`data/study_run5`) requires a stable trim with ≥ 3 % margin; its results supersede
+> this page's winner. Data: `data/study_run4`.
 
 ## Family ceilings (score = 0.6 mean + 0.4 worst distance of 3 throws from 1.8 m)
 

@@ -90,6 +90,19 @@ def valid_design(p: dict) -> bool:
         return False
 
 
+def divergence_speed(p: dict, n_modes: int = 8) -> float:
+    """Static aeroelastic divergence speed of a design [m/s] (0 if it cannot be folded / analysed)."""
+    try:
+        plane = PaperPlane(build(p))
+        if plane.pose.unreached:
+            return 0.0
+        with _prep_lock:
+            modal = ModalAeroelastic(AeroelasticModel(plane), n_modes=n_modes)
+            return float(modal.divergence_speed())
+    except Exception:
+        return 0.0
+
+
 def initial_batch(n_designs: int = 12, per_design: int = 3, seed: int = 0, batch: str | None = None) -> list[int]:
     batch = batch or f"lhs{seed}"
     rng = np.random.default_rng(seed + 100)
@@ -167,8 +180,11 @@ def prepare_run(run: dict, settings: of.CFDSettings | None = None) -> Path:
     case = of.CFDCase(name, V=run["V"], alpha=run["alpha"], beta=run["beta"], ref=ref,
                       settings=settings or of.CFDSettings(),
                       meta={"design": design["name"], "params": design["params"], "run_id": run["id"]})
-    d = of.write_case(CFD_DIR / name, of.lattice_triangles(lat.P), case)
-    np.save(d / "lattice_P.npy", lat.P)
+    # the VLM keeps elevator flaps in the wing plane (normals rotated only): deflect them for the CFD surface
+    from ..aero.panels import deflect_flaps
+    P = deflect_flaps(lofi_model(design["params"])[1].lat0, lat.P)
+    d = of.write_case(CFD_DIR / name, of.lattice_triangles(P), case)
+    np.save(d / "lattice_P.npy", P)
     db.update_run(run["id"], status="prepared", case_dir=str(d), lofi=lofi)
     return d
 
@@ -194,7 +210,7 @@ def execute_run(run_id: int, settings: of.CFDSettings | None = None) -> dict:
     ms = of.mesh_stats(d)
     db.update_run(run_id, status="done", seconds=res["seconds"], cells=ms.get("cells"),
                   cfd={k: (float(v) if v is not None else None) for k, v in coeffs.items()},
-                  extra={"mesh_ok": ms.get("mesh_ok")})
+                  extra={"mesh_ok": ms.get("mesh_ok"), "flap_geometry": 1})
     return {"ok": True, "coeffs": coeffs, "seconds": res["seconds"]}
 
 
@@ -338,7 +354,8 @@ def correction_grid(model, params: dict, alphas, betas, speeds) -> tuple[np.ndar
 
 # --------------------------------------------------------------------------- active learning
 def propose(n: int = 8, kind: str | None = None, n_candidates: int = 3000, seed: int | None = None,
-            batch: str | None = None, dry_run: bool = False, designs: list | None = None) -> list[dict]:
+            batch: str | None = None, dry_run: bool = False, designs: list | None = None,
+            min_divergence_speed: float | None = None) -> list[dict]:
     """Select the next CFD cases ("configurations of interest").
 
     score = normalised predictive std  x  flight relevance  x  design promise
@@ -365,6 +382,10 @@ def propose(n: int = 8, kind: str | None = None, n_candidates: int = 3000, seed:
     else:
         designs = sample_designs(max(40, n_candidates // 25), seed=seed, around_presets=0.5)
         designs = [p for p in designs if valid_design(p)][:max(20, n_candidates // 50)]
+    if min_divergence_speed:     # don't spend RANS on designs that diverge aeroelastically at throw speeds
+        n0 = len(designs)
+        designs = [p for p in designs if divergence_speed(p) >= min_divergence_speed]
+        print(f"propose: divergence screen kept {len(designs)}/{n0} designs", flush=True)
     cands = []
     for p in designs:
         for a, b, V in sample_flow(n_candidates // max(len(designs), 1), rng):

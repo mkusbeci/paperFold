@@ -21,6 +21,12 @@ def _plt():
     return plt
 
 
+def _score_text(study) -> str:
+    if study.state.get("score", "v1") == "v1":
+        return "0.6 mean distance + 0.4 worst distance"
+    return "0.45 mean + 0.25 worst + 0.30 gust distance"
+
+
 def charts(study, out: Path):
     import matplotlib.pyplot as _p
     saved = dict(_p.rcParams)
@@ -40,7 +46,7 @@ def _charts(study, out: Path):
         s = [e["score"] for e in ev if e.get("family") == fam and e.get("valid")]
         if s:
             ax.hist(s, bins=30, alpha=0.55, color=col, label=f"{fam} (n={len(s)} valid)")
-    ax.set_xlabel("score = 0.6 mean distance + 0.4 worst distance [m]")
+    ax.set_xlabel(_score_text(study) + " [m]")
     ax.set_ylabel("designs")
     ax.legend()
     fig.tight_layout(); fig.savefig(out / "score_hist.png", dpi=130); plt.close(fig)
@@ -114,8 +120,8 @@ def write_report(study, make_video: bool = True) -> Path:
     lines = ["# The search for the ultimate paper airplane", "",
              f"Study finished {time.strftime('%Y-%m-%d %H:%M')} · {len(ev)} evaluations · "
              f"{sum(1 for e in ev if e.get('valid'))} valid designs.", "",
-             "Score = 0.6 × mean distance + 0.4 × worst distance of three standard throws from 1.8 m "
-             "(6.5 m/s at 3°, 5 m/s at 0°, 8 m/s at 6°). Low-fidelity physics (elastic VLM + 6-DOF); "
+             f"Score = {_score_text(study)}; three standard throws from 1.8 m "
+             "(6.5 m/s at 3°, 5 m/s at 0°, 8 m/s at 6°), gusts: σ = 0.4 m/s, 3 realisations. Low-fidelity physics (elastic VLM + 6-DOF); "
              "hall-of-fame designs verified with RANS; final ranking with the quality-gated surrogate correction "
              "and gust robustness (σ = 0.4 m/s).", "", "## Families", "",
              "| family | evaluated | valid | best score | best distance |", "|---|---|---|---|---|"]
@@ -142,7 +148,8 @@ def write_report(study, make_video: bool = True) -> Path:
     (out / "report.md").write_text("\n".join(lines), encoding="utf-8")
     (out / "hall_of_fame.json").write_text(json.dumps(hof, indent=1, default=float))
     # promo copy + video
-    promo = Path(os.environ.get("PAPERFOLD_PROMO_DIR", Path.home() / "OneDrive" / "paperFold")) / "study"
+    sub = Path(study.state_path).parent.name
+    promo = Path(os.environ.get("PAPERFOLD_PROMO_DIR", Path.home() / "OneDrive" / "paperFold")) / sub
     promo.mkdir(parents=True, exist_ok=True)
     for f in out.iterdir():
         shutil.copy(f, promo / f.name)

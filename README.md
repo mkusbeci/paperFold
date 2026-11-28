@@ -46,4 +46,7 @@ uv run python scripts/train_loop.py --presets --lhs 12 --per-design 3 --rounds 2
 Literature used is in `initial_library/` (local only, not in the repository — copyrighted papers).
 
 Promo videos/screenshots go to `$PAPERFOLD_PROMO_DIR` (default `~/OneDrive/paperFold`); Suno soundtrack prompts are in
-`<promo>/soundtrack_prompts/`, and `scripts/add_soundtrack.py VIDEO TRACK` lays a track under a video (fades, -16 LUFS).
+`<promo>/soundtrack_prompts/`, and `scripts/add_soundtrack.py VIDEO TRACK [TRACK2 ...]` lays one or more
+crossfaded tracks under a video (fades, -16 LUFS). `scripts/final_video.py --study data/study_run5` renders the
+~5 min in-depth workflow video (fold → structure → VLM → RANS → surrogate → study → flights → results) with all
+text laid out by `paperfold/viz/overlay.py` (measured and fitted inside a title-safe margin).

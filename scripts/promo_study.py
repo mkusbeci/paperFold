@@ -35,7 +35,7 @@ FAM_NAME = {"classic": "Arrow-type", "lock": "Nakamura lock", "wide": "Wide glid
 
 def load_evals():
     ev = []
-    for line in (ROOT / "data" / "study" / "evals.jsonl").read_text(encoding="utf-8").splitlines():
+    for line in (ROOT / "data" / "study_run4" / "evals.jsonl").read_text(encoding="utf-8").splitlines():
         if line.strip():
             ev.append(json.loads(line))
     return ev

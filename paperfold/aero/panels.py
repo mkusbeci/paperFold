@@ -423,3 +423,45 @@ def _rot_between(a, b) -> np.ndarray:
 def _pt(loc):
     from shapely.geometry import Point
     return Point(loc)
+
+
+def deflect_flaps(lat0: Lattice, P: np.ndarray | None = None) -> np.ndarray:
+    """Panel corners with the control-surface deflections applied *geometrically* (for CFD surfaces).
+
+    The VLM merges elevator flaps into their parent surface and only rotates the normals (``nrot``); the
+    lattice points stay in the parent plane.  For an STL that is wrong: every flap panel corner aft of the
+    hinge is rotated about the hinge line (axis n_parent x n_flap through the flap's forward edge) with the
+    same rotation that maps the normals.  ``P`` (default ``lat0.P``) may be the aeroelastically displaced
+    lattice; the rotation is computed on ``lat0`` and added to it.  The slits at the flap sides open as gaps,
+    as on the folded sheet."""
+    P0 = lat0.P
+    P = (P0 if P is None else P).copy()
+    for si, S in enumerate(lat0.surfaces):
+        if not S.flaps:
+            continue
+        ks = np.where(lat0.surf == si)[0]
+        if not len(ks):
+            continue
+        c_par = _area_centroid(S)
+        for poly, nf in S.flaps:
+            R = _rot_between(S.normal, nf)
+            if np.allclose(R, np.eye(3)):
+                continue
+            d = np.cross(S.normal, nf)
+            d /= np.linalg.norm(d)
+            m = np.cross(d, S.normal)
+            w = S.to_world(*np.asarray(poly.exterior.coords).T)
+            c_flap = S.to_world(poly.centroid.x, poly.centroid.y)
+            if m @ (c_flap - c_par) < 0:
+                m = -m
+            h0 = w[np.argmin(w @ m)]
+            zone = poly.buffer(1e-4)
+            for k in ks:
+                cxy = ((lat0.C[k] - S.origin) @ S.e_xi, (lat0.C[k] - S.origin) @ S.e_eta)
+                if not zone.contains(_pt(cxy)):
+                    continue
+                for j in range(4):
+                    r = P0[k, j] - h0
+                    if r @ m > 1e-7:
+                        P[k, j] += (R - np.eye(3)) @ r
+    return P

@@ -18,9 +18,13 @@ Score of a design ("ultimate" = far AND forgiving):
     distance   mean distance over 3 throws (6.5 m/s/3 deg, 5 m/s/0 deg, 8 m/s/6 deg) from 1.8 m
     worst      minimum distance of those throws (robustness)
     time       mean time aloft
-    score      = 0.6 * mean distance + 0.4 * worst distance   (invalid / tumbling designs score 0)
+    gust       mean distance of the 6.5 m/s throw in 3 gust realisations (sigma 0.4 m/s, L 3 m)
+    score v1   = 0.6 * mean + 0.4 * worst                          (run 4)
+    score v2   = 0.45 * mean + 0.25 * worst + 0.30 * gust          (run 5+, default)
+    (invalid / tumbling designs score 0)
 
-Run:  uv run python -m paperfold.study [--hours 22] [--workers 4]
+Run:  uv run python -m paperfold.study [--hours 22] [--workers 4] [--out data/study_run5] [--score v2]
+      [--seed-from data/study_run4]
 """
 from __future__ import annotations
 
@@ -36,9 +40,21 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "data" / "study"
+OUT = Path(os.environ.get("PAPERFOLD_STUDY_OUT", ROOT / "data" / "study"))
 THROWS = [dict(speed=6.5, pitch=3.0, height=1.8), dict(speed=5.0, pitch=0.0, height=1.8),
           dict(speed=8.0, pitch=6.0, height=1.8)]
+SCORE = os.environ.get("PAPERFOLD_STUDY_SCORE", "v2")   # set by main(); see module docstring
+GUST_SEEDS = (1, 2, 3)
+STABILITY = os.environ.get("PAPERFOLD_STUDY_STABILITY", "1") == "1"   # require static pitch stability (run 5+)
+MIN_MARGIN = 0.03
+
+
+def score_of(res: dict, score: str | None = None) -> float:
+    if not res.get("valid"):
+        return 0.0
+    if (score or SCORE) == "v1" or res.get("gust_mean") is None:
+        return float(0.6 * res["distance"] + 0.4 * res["worst"])
+    return float(0.45 * res["distance"] + 0.25 * res["worst"] + 0.30 * res["gust_mean"])
 
 
 def log(*a):
@@ -91,7 +107,8 @@ def clip(family: str, p: dict) -> dict:
 
 
 # --------------------------------------------------------------------------- evaluation (worker)
-def evaluate(params: dict, use_surrogate: bool = False, gusts: bool = False) -> dict:
+def evaluate(params: dict, use_surrogate: bool = False, gusts: bool | None = None, score: str | None = None,
+             require_stability: bool | None = None) -> dict:
     """Fold, check the rules, build the aero table, fly the standard throws."""
     import torch
     torch.set_num_threads(1)
@@ -100,6 +117,11 @@ def evaluate(params: dict, use_surrogate: bool = False, gusts: bool = False) -> 
     from .geometry.designs import build
     from .model import PaperPlane
     t0 = time.time()
+    score = score or SCORE
+    if gusts is None:
+        gusts = score != "v1"
+    if require_stability is None:
+        require_stability = STABILITY
     res = {"params": params, "family": params.get("family", "classic"), "valid": False, "score": 0.0}
     try:
         d = build(params)
@@ -119,6 +141,22 @@ def evaluate(params: dict, use_surrogate: bool = False, gusts: bool = False) -> 
             res["why"] = f"aeroelastic divergence at {v_div:.1f} m/s"
             res["seconds"] = time.time() - t0
             return res
+        # static pitch stability: a stable trim with positive lift at 2-16 deg and >= MIN_MARGIN static margin
+        # at glide (5 m/s) and throw (6.5 m/s) speed. Run 4 showed the score alone drifts to neutral / unstable
+        # designs that fly a 4-s pitch-up transient instead of a glide.
+        if require_stability:
+            stab = {}
+            for Vs in (5.0, 6.5):
+                tr = tab.trim(Vs, 2.0, 16.0)
+                stab[Vs] = tr
+                if tr is None or not (tr["sm"] >= MIN_MARGIN):
+                    res["why"] = (f"statically unstable at {Vs} m/s (no stable trim at 2-16 deg)" if tr is None else
+                                  f"static margin {100 * tr['sm']:.1f} % < {100 * MIN_MARGIN:.0f} % at {Vs} m/s")
+                    res["static_margin"] = tr["sm"] if tr else None
+                    res["seconds"] = time.time() - t0
+                    return res
+            res["static_margin"] = float(min(t["sm"] for t in stab.values()))
+            res["trim_alpha_5"] = stab[5.0]["alpha"]
         if use_surrogate:
             from .surrogate.pipeline import correction_grid, load_model
             model, _ = load_model("gp")
@@ -139,9 +177,11 @@ def evaluate(params: dict, use_surrogate: bool = False, gusts: bool = False) -> 
             times.append(st["flight_time"] if ok else 0.0)
         if gusts:
             gd = []
-            for seed in (1, 2, 3):
+            for seed in GUST_SEEDS:
                 o = sim.run(Launch(**THROWS[0]), Wind(gust_sigma=0.4, gust_length=3.0, seed=seed))
-                gd.append(o["stats"]["distance"] if o["stats"]["landed"] else 0.0)
+                st = o["stats"]
+                ok = st["landed"] and not st.get("diverged") and st["distance"] < 60 and abs(st["lateral_drift"]) < 8
+                gd.append(st["distance"] if ok else 0.0)
             res["gust_mean"] = float(np.mean(gd))
             res["gust_min"] = float(np.min(gd))
         trim = tab.trim(5.0) or {}
@@ -150,7 +190,8 @@ def evaluate(params: dict, use_surrogate: bool = False, gusts: bool = False) -> 
                    trim_alpha=trim.get("alpha"), trim_LD=trim.get("LD"), mass=float(plane.mass),
                    span=float(plane.extents()["span"]), length=float(plane.extents()["length"]), S=float(tab.S),
                    cuts=int(d.engine.n_cuts))
-        res["score"] = float(0.6 * res["distance"] + 0.4 * res["worst"]) if landed else 0.0
+        res["score_version"] = score
+        res["score"] = score_of(res, score)
     except Exception as e:
         res["why"] = f"{type(e).__name__}: {str(e)[:80]}"
     res["seconds"] = time.time() - t0
@@ -216,6 +257,28 @@ class Study:
                 break
         return out
 
+    def prior_seeds(self, n_per_family: int = 15) -> list[dict]:
+        """Best designs of an earlier study (--seed-from), re-scored here with the current score."""
+        src = self.state.get("seed_from")
+        if not src or not (Path(src) / "evals.jsonl").exists():
+            return []
+        ev = [json.loads(x) for x in (Path(src) / "evals.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+        ev = [e for e in ev if e.get("valid")]
+        ev.sort(key=lambda e: -e["score"])
+        out, seen = [], set()
+        for fam in ("classic", "lock", "wide"):
+            k = 0
+            for e in ev:
+                key = json.dumps({a: round(b, 4) if isinstance(b, float) else b for a, b in e["params"].items()},
+                                 sort_keys=True)
+                if e.get("family") == fam and key not in seen:
+                    seen.add(key)
+                    out.append(dict(e["params"]))
+                    k += 1
+                if k >= n_per_family:
+                    break
+        return out
+
     def time_left(self):
         return self.deadline - time.time()
 
@@ -225,7 +288,7 @@ class Study:
         from .geometry.designs import PRESETS, default_params
         from .geometry.families import FAMILY_PRESETS
         seeds = [dict(default_params(), **v, family="classic") for v in PRESETS.values()] + \
-                [dict(v) for v in FAMILY_PRESETS.values()]
+                [dict(v) for v in FAMILY_PRESETS.values()] + self.prior_seeds()
         done_A = sum(1 for e in self.evals if e.get("tag", "").startswith("A"))
         params = seeds + [p for fam, n in per_family for p in sample(fam, n, rng)]
         params = params[done_A:]
@@ -310,7 +373,7 @@ class Study:
         for rd in range(al_rounds):
             if self.time_left() < 2.5 * 3600:
                 break
-            props = pl.propose(al_n, kind="gp", designs=[e["params"] for e in hof])
+            props = pl.propose(al_n, kind="gp", designs=[e["params"] for e in hof], min_divergence_speed=12.0)
             log(f"stage C: active learning round {rd + 1}: {len(props)} runs")
             pl.run_queue(None, parallel=2, procs=12, n_iter=600)
             val = pl.validation_report("gp")
@@ -350,11 +413,29 @@ class Study:
 
 
 def main():
+    global OUT, SCORE
     ap = argparse.ArgumentParser()
     ap.add_argument("--hours", type=float, default=22.0)
     ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--out", default=None, help="study folder (default data/study)")
+    ap.add_argument("--score", default="v2", choices=("v1", "v2"))
+    ap.add_argument("--seed-from", default=None, help="earlier study folder whose best designs seed stage A")
+    ap.add_argument("--no-stability", action="store_true", help="do not require static pitch stability (run 4)")
     a = ap.parse_args()
-    Study(a.workers, a.hours).run()
+    if a.out:
+        OUT = Path(a.out).resolve()
+    SCORE = a.score
+    os.environ["PAPERFOLD_STUDY_OUT"] = str(OUT)       # spawned workers re-import this module
+    os.environ["PAPERFOLD_STUDY_SCORE"] = SCORE
+    global STABILITY
+    STABILITY = not a.no_stability
+    os.environ["PAPERFOLD_STUDY_STABILITY"] = "1" if STABILITY else "0"
+    st = Study(a.workers, a.hours)
+    if a.seed_from and "seed_from" not in st.state:
+        st.state["seed_from"] = str(Path(a.seed_from).resolve())
+        st.state["score"] = SCORE
+        st.save()
+    st.run()
 
 
 if __name__ == "__main__":
