@@ -84,8 +84,9 @@ def sample_flow(k: int, rng) -> list[tuple]:
 
 def valid_design(p: dict) -> bool:
     try:
+        from ..geometry.kinematics import crease_gaps
         plane = PaperPlane(build(p))
-        return len(plane.pose.unreached) == 0 and plane.mass > 0.004
+        return len(plane.pose.unreached) == 0 and plane.mass > 0.004 and not crease_gaps(plane.engine, plane.pose)
     except Exception:
         return False
 

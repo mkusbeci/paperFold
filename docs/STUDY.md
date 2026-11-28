@@ -24,7 +24,9 @@ Families (`geometry/families.py`, all one A4 sheet, ≤ 3 cuts, no glue, optiona
 
 Common: keel depth (nose/tail), dihedral, winglets, elevator slits (2 cuts) + deflection, sheet orientation.
 Designs whose fold sequence breaks a rule (e.g. a region fold that would tear paper without a cut, an
-empty fold) are invalid.
+empty fold) are invalid. Since 2026-11-28 a design is also invalid if its shaped 3D airplane leaves a crease open
+(`kinematics.crease_gaps`: "fold tears the paper"); folds after the centre fold select paper by its side of the
+folded stack (`designs.half_selectors`), not by its position on the flat sheet.
 
 ## Score
 

@@ -185,3 +185,28 @@ def test_cfd_surface_has_deflected_elevator():
         assert moved.any() and (~moved).sum() > 0.8 * len(moved)      # only the flaps move
         dz[e] = (P - lat.P)[..., 2].max()                              # geometry z up: up-elevator raises the TE
     assert dz[5.0] > 5e-4 and dz[15.0] / dz[5.0] == pytest.approx(np.sin(np.radians(15)) / np.sin(np.radians(5)), rel=0.1)
+
+
+def test_fold_animation_no_paper_through_paper():
+    """Fold animation: layers wrap round their creases, wing folds take one side of the stack only."""
+    from paperfold.geometry.families import FAMILY_PRESETS
+    from paperfold.geometry.designs import default_params
+    from paperfold.viz.foldrender import fold_penetrations
+    assert sum(fold_penetrations(dict(default_params(), **PRESETS["arrow"]), n=11).values()) == 0
+    ev = fold_penetrations(dict(default_params(), **FAMILY_PRESETS["nakamura"]), n=11)
+    # the lock tip has to tuck over the flap points (real paper bends there); everything else must be clean
+    assert sum(v for k, v in ev.items() if k != "Lock fold") == 0, ev
+
+
+def test_no_torn_creases_in_3d_shape():
+    """Every crease joins its two facets in the shaped 3D pose; hinges agree with the flat-folded placements."""
+    from paperfold.geometry.designs import default_params
+    from paperfold.geometry.families import FAMILY_PRESETS
+    from paperfold.geometry.kinematics import _reflection, crease_gaps
+    for prm in (dict(default_params(), **PRESETS["arrow"]), dict(default_params(), **FAMILY_PRESETS["nakamura"])):
+        plane = PaperPlane(build(prm))
+        assert not plane.pose.unreached
+        assert crease_gaps(plane.engine, plane.pose) == []
+        for L in plane.links:
+            rel = np.linalg.inv(plane.engine.facets[L.right].M) @ plane.engine.facets[L.left].M
+            assert np.allclose(rel, np.eye(3), atol=1e-6) if L.flat_open else np.allclose(rel, _reflection(L.a, L.b), atol=1e-6)

@@ -90,12 +90,54 @@ def find_links(eng: FoldEngine, tol: float = 2e-6) -> list[Link]:
                     left, right = j, i
                 else:
                     continue
+                seg = _as_line(on, d)
+                if seg.length < 1e-4:
+                    # facets touching only at a vertex where crease lines cross are not hinged to each other
+                    break
                 rel = np.linalg.inv(facets[right].M) @ facets[left].M
                 flat_open = np.allclose(rel, np.eye(3), atol=1e-6)
-                links.append(Link(left, right, c.a.copy(), c.b.copy(), c.step, c.s, flat_open,
-                                  _as_line(on, d)))
+                if not flat_open and not np.allclose(rel, _reflection(c.a, c.b), atol=1e-6):
+                    # the flat-folded placements are not related by this crease (the engine separated the two
+                    # facets, i.e. the paper is torn there): a hinge here would put the facet in the wrong place
+                    break
+                links.append(Link(left, right, c.a.copy(), c.b.copy(), c.step, c.s, flat_open, seg))
                 break
     return links
+
+
+def _reflection(a, b) -> np.ndarray:
+    """3x3 (2D homogeneous) reflection about the line through a and b."""
+    a = np.asarray(a, float)
+    d = (np.asarray(b, float) - a) / np.linalg.norm(np.asarray(b, float) - a)
+    n = np.array([-d[1], d[0]])
+    R = np.eye(2) - 2 * np.outer(n, n)
+    M = np.eye(3)
+    M[:2, :2] = R
+    M[:2, 2] = a - R @ a
+    return M
+
+
+def crease_gaps(eng: FoldEngine, pose: "Pose") -> list[tuple[int, float]]:
+    """[(crease index, gap)] for creases whose two facets do not meet in the 3D pose (torn paper), gap in m."""
+    out = []
+    for k, c in enumerate(eng.creases):
+        a, b = np.asarray(c.a, float), np.asarray(c.b, float)
+        d = b - a
+        if np.linalg.norm(d) < 1e-4:
+            continue
+        n = np.array([-d[1], d[0]]) / np.linalg.norm(d)
+        mid = 0.5 * (a + b)
+        side = []
+        for s in (1, -1):
+            pt = Point(mid + s * n * 2e-5)
+            side.append(next((i for i, f in enumerate(eng.facets) if f.poly.buffer(1e-9).contains(pt)), None))
+        if None in side or side[0] == side[1] or side[0] not in pose.T or side[1] not in pose.T:
+            continue
+        P = np.array([[*a, 0, 1], [*b, 0, 1]])
+        g = float(np.abs((P @ pose.T[side[0]].T)[:, :3] - (P @ pose.T[side[1]].T)[:, :3]).max())
+        if g > 1e-5:
+            out.append((k, g))
+    return out
 
 
 def _as_line(geom, d) -> LineString:

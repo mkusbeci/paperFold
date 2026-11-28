@@ -413,9 +413,10 @@ def fig_surrogate(out):
     groups = {}
     for r in allr:
         b = r.get("batch") or ""
-        if r.get("status") not in ("done", "flatflap"):
+        if r.get("status") not in ("done", "flatflap", "torn"):
             continue
         g = ("superseded: CFD without elevator deflection" if r.get("status") == "flatflap" else
+             "superseded: torn 3D shape" if r.get("status") == "torn" else
              "study hall of fame" if b == "study_verify" else "RANS acceptance" if b.startswith("rans_acceptance") else
              "active learning" if b.startswith("al") else
              "presets" if b == "presets" else "Latin hypercube" if b.startswith("lhs") else None)
@@ -713,7 +714,7 @@ def build_pdf(S, figs, data, out_pdf):
     total_h = (S.state.get("finished", time.time()) - S.state.get("started", time.time())) / 3600
     ffp = S.folder / "report" / "flap_fix.json"
     ff = json.loads(ffp.read_text()) if ffp.exists() else None
-    n_done, n_ff = len(db.runs("done")), len(db.runs("flatflap"))
+    n_done, n_ff, n_torn = len(db.runs("done")), len(db.runs("flatflap")), len(db.runs("torn"))
 
     # ---------------------------------------------------------------- title page
     story += [Spacer(1, 2.2 * cm), Paragraph("The search for the ultimate paper airplane", TITLE), Spacer(1, 0.4 * cm),
@@ -721,7 +722,8 @@ def build_pdf(S, figs, data, out_pdf):
               Paragraph(time.strftime("%d %B %Y"), SUB), Spacer(1, 1.2 * cm)]
     key = [["one A4 sheet · no glue · at most three cuts", ""],
            ["designs evaluated", f"{len(ev):,} ({n_valid:,} valid)"],
-           ["RANS CFD runs (OpenFOAM)", f"{n_done}" + (f" (+{n_ff} superseded, Section 4.1)" if n_ff else "")],
+           ["RANS CFD runs (OpenFOAM)", f"{n_done}" + (f" (+{n_ff + n_torn} superseded, Sections 4.1, 7.1)"
+                                                     if n_ff or n_torn else "")],
            ["champion", f"{FAM_NAME[w['family']]} family, {sheet} sheet" + (", RANS-accepted" if accepted else "")],
            ["standard throw (6.5 m/s, 1.8 m)", f"{champ_d:.1f} m" + (f" vs {arrow_d:.1f} m for the classic arrow" if arrow_d else "")
             if champ_d else f"{w['distance']:.1f} m (mean of three throws)"],
@@ -773,6 +775,12 @@ def build_pdf(S, figs, data, out_pdf):
              f"hinges. On {ff['pairs']} paired cases the VLM–RANS pitching-moment difference fell from "
              f"{cm_['rms_flat']:.3f} to {cm_['rms_flap']:.3f} RMS (bias {cm_['bias_flat']:+.3f} → {cm_['bias_flap']:+.3f}), "
              f"and the Nakamura-lock finalists, which failed with the flat elevator, pass (Section 4.1).")
+    if n_torn:
+        para(f"A second geometry error was found in the review loop between author and AI agent (Section 7.1): in the "
+             f"shaped 3D airplane the pose solver had left creases open in most lock and a third of classic designs (pieces "
+             f"of paper displaced by up to 25 cm). It was fixed and made a validity rule; {n_torn} RANS runs on torn shapes "
+             f"were set aside and the six affected acceptance designs swept again. The low-fidelity ranking barely moved, "
+             f"but the order of the lock finalists changed.")
     if not accepted and mk and mk.get("trimmed"):
         para(f"It glides in a statically stable trim at α = {mk['alpha']:.1f}° with a static margin of "
              f"{100 * mk['sm']:.1f} % of the reference chord and a trimmed L/D of {mk['LD']:.1f} (5 m/s).")
@@ -1099,8 +1107,35 @@ def build_pdf(S, figs, data, out_pdf):
                  + ("; the low-fidelity winner failed the RANS acceptance stage (unstable in pitch), the champion is the best "
                     "RANS-accepted design" if accepted else "")
                  + (f"; the RANS surfaces lacked the elevator deflection ({n_ff} runs superseded, stage F repeated)"
-                    if n_ff else "")]],
+                    if n_ff else "")
+                 + (f"; torn 3D shapes found in the review loop and fixed ({n_torn} runs superseded, six designs "
+                    f"re-swept, stage F repeated)" if n_torn else "")]],
           [1.2 * cm, 15.8 * cm], "Study runs.")
+    para("7.1 Review loop: human and AI", H2)
+    para("The study was run by an AI coding agent and reviewed by the author. Several of the most consequential "
+         "corrections started from a human looking at the outputs (videos, figures), others from the agent questioning a "
+         "result that looked plausible. The table below lists the review findings of the final two days.")
+    rev = [["finding", "found by", "root cause → consequence"],
+           ["text running out of the video frame", "author (video review)",
+            "titles drawn without measuring → all on-screen text now fitted into boxes"],
+           ["the folded plane looks “disintegrated” (video 0:39)", "author (screenshot)",
+            "flat-fold stacking offsets (30+ levels) applied to the opened 3D shape → per-plane offsets"],
+           ["centre of gravity missing on some designs; add centre of pressure", "author (screenshot)",
+            "markers hidden inside the paper → CG, neutral point, lift and drag markers for every design"],
+           ["run-4 champion flies 16 m from a pitch-up transient", "agent (trim / margin check)",
+            "score did not test stability → author decided to restart run 5 with a stability rule"],
+           ["low-fidelity winner neutral / unstable in RANS", "agent (acceptance stage)",
+            "stall blend of the aero table created stability → RANS acceptance (stage F) before crowning"],
+           ["surrogate correction counted separation twice", "agent", "increment weighted by attached-flow fraction"]]
+    if n_ff:
+        rev.append(["raising the elevator 10° → 15° does not change RANS Cm", "agent (questioning a “physical” result)",
+                    f"CFD surface had flat elevators → {n_ff} runs superseded, stage F repeated"])
+    rev.append(["paper passes through other layers during folds", "author (video review)",
+                "animation offsets + folds selecting paper by sheet position → fold engine and renderer fixed"])
+    if n_torn:
+        rev.append(["torn creases in the 3D shape of most lock designs", "agent (invariant check while fixing the above)",
+                    f"selections by sheet position, point-contact hinges → {n_torn} runs superseded, 6 designs re-swept"])
+    table(rev, [5.2 * cm, 3.6 * cm, 8.2 * cm], "Review findings and their consequences.", size=7.6)
     para("8 Lessons", H1)
     bullets(["<b>Optimisers find model bugs.</b> Unphysical thrust, missing induced drag on non-planar shapes, near-singular "
              "flap lattices and an incomplete objective were each discovered because the optimiser exploited them. Energy "
@@ -1123,11 +1158,22 @@ def build_pdf(S, figs, data, out_pdf):
             + (["<b>Audit the high-fidelity geometry, not only the low-fidelity model.</b> The CFD surface was derived "
                 "from the vortex lattice and silently inherited its flat control surfaces. A one-line diff of two STL files "
                 "(elevator 10° vs 15°) found it. Two models that share geometry code share its bugs; comparing them "
-                "validates the physics, not the geometry."] if n_ff else []))
+                "validates the physics, not the geometry."] if n_ff else [])
+            + (["<b>Test the invariants of your own geometry.</b> Every crease must join two pieces of paper in the "
+                "shaped airplane. A check of exactly that showed torn 3D shapes in most lock and a third of classic designs: "
+                "folds that selected paper by its position on the flat sheet instead of its place in the folded stack, and "
+                "hinges between pieces that only touched at a point. Flights, CFD and the search had all run on them without "
+                "complaint — physical invariants catch what plausible-looking results hide."] if n_torn else [])
+            + ["<b>Keep a human in the loop.</b> Automated checks only test what someone thought of. A reviewer noticing "
+               "paper passing through paper in a promo video led to a fold-engine error that affected most designs of one "
+               "family; the agent questioning a CFD result that looked like physics led to 499 runs without elevators. "
+               "Neither side would have found both (Section 7.1)."])
     para("9 Conclusions", H1)
     concl = [f"A complete design–analysis–optimisation–flight-test chain for folded paper airplanes was built and run on one "
              f"workstation: {len(ev):,} one-sheet designs were folded, analysed and flown, and {n_done} valid RANS "
-             f"simulations checked the aerodynamics" + (f" ({n_ff} more were superseded by the elevator fix)." if n_ff else ".")]
+             f"simulations checked the aerodynamics"
+             + (f" ({n_ff + n_torn} more were superseded by the elevator and torn-geometry fixes)." if n_ff or n_torn
+                else ".")]
     if champ_d and arrow_d:
         concl.append(f"The champion ({FAM_NAME[w['family']]} family, {sheet} sheet) flies {champ_d:.1f} m from the standard "
                      f"throw versus {arrow_d:.1f} m for the classic arrow ({100 * (champ_d / arrow_d - 1):+.0f} %)"

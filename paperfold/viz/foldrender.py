@@ -21,13 +21,20 @@ EDGE = "#3a3f46"
 def _heights(polys, layers):
     """Topological stacking height: 1 + max height of overlapping facets below (strictly increasing)."""
     order = np.argsort(layers)
-    fp = [p.buffer(-2e-4) for p in polys]
+    # outlines shrunk by 0.2 mm (edge contacts do not stack); slivers that vanish under that shrink keep a tiny
+    # one - otherwise they got height 0 and "landed" through the whole stack in the fold animation
+    fp = []
+    for p in polys:
+        q = p.buffer(-2e-4)
+        fp.append(q if not q.is_empty else p.buffer(-1e-6))
     h = np.zeros(len(polys), int)
     for a_i, i in enumerate(order):
         best = -1
         for j in order[:a_i]:
-            if layers[j] < layers[i] and not fp[i].is_empty and fp[i].intersects(fp[j]) and                     fp[i].intersection(fp[j]).area > 2e-6:
-                best = max(best, h[j])
+            if layers[j] < layers[i] and not fp[i].is_empty and fp[i].intersects(fp[j]):
+                ov = fp[i].intersection(fp[j]).area
+                if ov > min(2e-6, 0.25 * min(fp[i].area, fp[j].area)):
+                    best = max(best, h[j])
         h[i] = best + 1
     return h
 
@@ -122,6 +129,115 @@ def shape_heights(eng, T: dict, model=None, ang_tol: float = 0.9995, dist_tol: f
     return h
 
 
+def fold_offsets(eng, solve, H: dict, fsteps: list, gap: float, p: float, cache: dict, T: dict | None = None,
+                 blend=(0.3, 0.7)):
+    """Layer stacking during the fold animation -> (dlocal, shift).
+
+    ``dlocal``: offset along each facet's own local z; ``shift``: (n, 3) world translation added after the pose.
+    Root causes of paper passing through paper in the old animation (offsets added to world z, stacking of the last
+    completed fold): (1) a rotating flap kept world-vertical offsets, so its own layers collapsed and inverted past
+    90° and it sank into the layers it lands on, popping on top only when the fold completed; (2) all layers of a
+    flap rotated about one crease axis at the base of the stack, so the upper layers swung sideways (d·sin θ) into
+    the stationary stack across the crease.
+
+    Now each moving layer turns about its OWN hinge height h = (d_pre + d_post) / 2 (world, d = stacking height x
+    gap): a 180° turn takes it exactly from d_pre to d_post, the layers stay nested like U-bends and bulge away from
+    the stationary stack, as paper wrapping round a crease does. Stationary layers (whose heights may change, e.g.
+    lifted by a mountain fold under them) blend from d_pre to d_post while the flap is steep (``blend``)."""
+    n_f = len(fsteps)
+    i = min(int(p), n_f - 1)
+    t = p - i
+    nfac = len(eng.facets)
+    if i not in cache:
+        T0, T1 = solve(float(i)).T, solve(i + 1 - 1e-6).T
+
+        def sgn(Tx):
+            return np.array([np.sign(Tx[fi][2, 2]) if fi in Tx and abs(Tx[fi][2, 2]) > 0.5 else 1.0
+                             for fi in range(nfac)])
+        h_pre = (H[fsteps[i - 1]] if i > 0 else np.zeros(nfac)) * gap
+        h_post = H[fsteps[i]] * gap
+        moving = np.array([fi in T0 and fi in T1 and not np.allclose(T0[fi][:3, :3], T1[fi][:3, :3], atol=1e-6)
+                           for fi in range(nfac)])
+        # a mountain fold slides the moved part UNDER the stack: the stacking re-baselines and lifts the stationary
+        # layers by up to `lift`. Animate it relative to the stationary stack (post heights - lift: the moved
+        # layers descend, their bends bulge outwards) and raise the whole stack rigidly by `lift` at the end.
+        st = ~moving & np.array([fi in T0 for fi in range(nfac)])
+        lift = float(max(0.0, (h_post - h_pre)[st].max())) if st.any() else 0.0
+        cache[i] = dict(T0=T0, s0=sgn(T0), s1=sgn(T1), h_pre=h_pre, h_post=h_post - lift, moving=moving, lift=lift)
+    c = cache[i]
+    if T is None:
+        T = solve(p).T
+    u = float(np.clip((t - blend[0]) / (blend[1] - blend[0]), 0.0, 1.0))
+    w = u * u * (3 - 2 * u)
+    ue = float(np.clip((t - 0.85) / 0.15, 0.0, 1.0))
+    raise_z = c["lift"] * ue * ue * (3 - 2 * ue)            # rigid lift of everything, end of a mountain fold
+    mv = c["moving"]
+    dlocal = np.where(mv, c["s0"] * c["h_pre"], c["s0"] * ((1 - w) * c["h_pre"] + w * c["h_post"]))
+    shift = np.zeros((nfac, 3))
+    shift[:, 2] = raise_z
+    hinge = 0.5 * (c["h_pre"] + c["h_post"])
+    ez = np.array([0.0, 0.0, 1.0])
+    for fi in np.where(mv)[0]:
+        if fi not in T:
+            continue
+        R = T[fi][:3, :3] @ c["T0"][fi][:3, :3].T          # rotation of this flap so far in the current fold
+        shift[fi] += (np.eye(3) - R) @ (hinge[fi] * ez)
+    return dlocal, shift
+
+
+def fold_penetrations(params, n: int = 21, gap: float = 4e-4, min_area: float = 1e-6, margin: float = 1e-3) -> dict:
+    """Paper-through-paper check of the fold animation (no rendering): {fold step name: number of events}.
+
+    Event = a vertex of a moving facet crosses the plane of a flat stationary facet between two samples while
+    inside that facet's outline shrunk by ``margin`` (crease / edge contacts excluded); facets smaller than
+    ``min_area`` (slivers) are ignored. Uses the same layer offsets as ``fold_frames``."""
+    from shapely.geometry import Point, Polygon
+    from shapely.prepared import prep
+    from ..geometry.designs import build
+    from ..geometry.kinematics import solve_pose
+    from ..model import PaperPlane
+    from ..web import services as sv
+    plane = PaperPlane(build(sv.full_params(params)))
+    eng, mesh = plane.engine, plane.mesh
+    fsteps = eng.fold_steps()
+    n_f = len(fsteps)
+    H = step_heights(sv.full_params(params), eng)
+    verts = {}
+    for fi in range(len(eng.facets)):
+        t = np.where(mesh.tri_facet == fi)[0]
+        if len(t) and eng.facets[fi].poly.area >= min_area:
+            verts[fi] = mesh.V2[np.unique(mesh.F[t])]
+    solve = lambda q: solve_pose(eng, plane.design.root_pt, links=plane.links, progress=min(q, n_f - 1e-6))  # noqa: E731
+    cache, out = {}, {}
+    for i in range(n_f):
+        prev, cnt = None, 0
+        for t in np.linspace(0, 1, n):
+            p = min(i + t, n_f - 1e-6) if t < 1 else i + 1 - 1e-6
+            pose = solve(p)
+            dl, sh = fold_offsets(eng, solve, H, fsteps, gap, p, cache, T=pose.T)
+            W = {fi: (np.c_[v, np.full(len(v), dl[fi]), np.ones(len(v))] @ pose.T[fi].T)[:, :3] + sh[fi]
+                 for fi, v in verts.items() if fi in pose.T}
+            if prev is not None:
+                mov = [fi for fi in W if fi in prev and np.abs(W[fi] - prev[fi]).max() > 1e-6]
+                for s in W:
+                    if s in mov or np.ptp(W[s][:, 2]) > 1e-6:
+                        continue
+                    xy = np.asarray(eng.facets[s].poly.exterior.coords)[:-1]
+                    ring = (np.c_[xy, np.zeros(len(xy)), np.ones(len(xy))] @ pose.T[s].T)[:, :2]
+                    poly = Polygon(ring).buffer(-margin)
+                    if poly.is_empty:
+                        continue
+                    pp, zs = prep(poly), W[s][0, 2]
+                    for m in mov:
+                        a, b = prev[m][:, 2] - zs, W[m][:, 2] - zs
+                        for c in np.where(a * b < 0)[0]:
+                            if pp.contains(Point(W[m][c, :2])) and pp.contains(Point(prev[m][c, :2])):
+                                cnt += 1
+            prev = W
+        out[eng.steps[fsteps[i]].name] = cnt
+    return out
+
+
 class FoldScene:
     def __init__(self, plane, gap: float = 5e-4, window=(1920, 1080), shadows: bool = True, ssao: bool = True,
                  table: bool = True):
@@ -195,7 +311,10 @@ class FoldScene:
         pl.enable_anti_aliasing("ssaa")
 
     def update(self, T: dict, model: np.ndarray | None = None, zworld: np.ndarray | None = None,
-               local_offsets: bool = True, zlocal: np.ndarray | None = None):
+               local_offsets: bool = True, zlocal: np.ndarray | None = None, dlocal: np.ndarray | None = None,
+               shift: np.ndarray | None = None):
+        """``dlocal``: raw offset along each facet's local z (``fold_offsets``); ``zlocal``: offset along the facet's
+        outward normal (sign from the final flipped state); ``zworld``: added to world z after the transform."""
         pts = self.poly.points
         k = 0
         for fi, h in self.loc:
@@ -206,7 +325,9 @@ class FoldScene:
             else:
                 if model is not None:
                     M = model @ M
-                if zlocal is not None:
+                if dlocal is not None:
+                    hh = np.c_[h[:, :2], np.full(len(h), dlocal[fi]), h[:, 3]]
+                elif zlocal is not None:
                     sgn = -1.0 if self.eng.facets[fi].flipped else 1.0
                     hh = np.c_[h[:, :2], np.full(len(h), sgn * zlocal[fi]), h[:, 3]]
                 else:
@@ -214,6 +335,8 @@ class FoldScene:
                 pts[k:k + n] = (hh @ M.T)[:, :3]
                 if zworld is not None:
                     pts[k:k + n, 2] += zworld[fi]
+                if shift is not None:
+                    pts[k:k + n] += shift[fi]
             k += n
         self.poly.points = pts
         # outlines: feature/boundary edges of the triangulated per-facet patches
@@ -248,11 +371,13 @@ def fold_frames(params, fps=30, sec_per_fold=1.8, turntable_sec=6.0, window=(192
     steps = [eng.steps[k] for k in fsteps]
     nfold = int(sec_per_fold * fps * (n_f + 1))
     foc = dist = None
+    cache = {}
+    solve = lambda q: solve_pose(eng, plane.design.root_pt, links=plane.links, progress=min(q, n_f - 1e-6))  # noqa: E731
     try:
         for k in range(nfold):
             p = (n_f + 1) * k / max(nfold - 1, 1)
             if p <= n_f:
-                pose = solve_pose(eng, plane.design.root_pt, links=plane.links, progress=min(p, n_f - 1e-6))
+                pose = solve(p)
                 i = min(int(p), n_f - 1)
                 txt = f"step {i + 1}/{n_f}:  {steps[i].name}  ({steps[i].fold_type} fold)"
             else:
@@ -260,12 +385,15 @@ def fold_frames(params, fps=30, sec_per_fold=1.8, turntable_sec=6.0, window=(192
                 ang = {s: 180 + (eng.steps[s].angle - 180) * f for s in fsteps}
                 pose = solve_pose(eng, plane.design.root_pt, links=plane.links, angles=ang, progress=n_f)
                 txt = "shape it: open the wings, set dihedral and elevators"
-            done = min(int(p), n_f)                     # folds completed -> stacking of that state
-            z = H[fsteps[done - 1]] * gap if done > 0 else np.zeros(len(eng.facets))
-            if p <= n_f:
-                sc.update(pose.T, zworld=z, local_offsets=False)
-            else:       # shaping: flat-sheet offsets blend out, 3D coplanar-group offsets blend in
-                sc.update(pose.T, zworld=z * (1 - f), zlocal=Hs * shape_gap * f)
+            if p <= n_f:        # each layer wraps round its own hinge height (see fold_offsets)
+                dl, sh = fold_offsets(eng, solve, H, fsteps, gap, min(p, n_f - 1e-6), cache, T=pose.T)
+                sc.update(pose.T, dlocal=dl, shift=sh)
+            else:       # shaping: flat-stack offsets blend out, 3D coplanar-group offsets blend in (both local)
+                fold_offsets(eng, solve, H, fsteps, gap, n_f - 1e-6, cache)
+                c_end = cache[n_f - 1]
+                d_end = c_end["s1"] * (c_end["h_post"] + c_end["lift"])
+                sgn = np.array([-1.0 if fc.flipped else 1.0 for fc in eng.facets])
+                sc.update(pose.T, dlocal=d_end * (1 - f) + sgn * Hs * shape_gap * f)
             # camera: gentle orbit, following the (shrinking) paper so landscape sheets stay in frame
             P_ = sc.poly.points
             P_ = P_[np.isfinite(P_).all(1)]
@@ -328,12 +456,13 @@ def still(params, progress_value: float, out_png: str, window=(1600, 900), **sce
     plane = PaperPlane(build(sv.full_params(params)))
     sc = FoldScene(plane, window=window, **scene_kw)
     n_f = len(plane.engine.fold_steps())
-    pose = solve_pose(plane.engine, plane.design.root_pt, links=plane.links, progress=min(progress_value, n_f - 1e-6))
+    solve = lambda q: solve_pose(plane.engine, plane.design.root_pt, links=plane.links,  # noqa: E731
+                                 progress=min(q, n_f - 1e-6))
+    pose = solve(progress_value)
     H = step_heights(sv.full_params(params), plane.engine)
     fs = plane.engine.fold_steps()
-    done = min(int(progress_value), n_f)
-    z = H[fs[done - 1]] * 4e-4 if done > 0 else np.zeros(len(plane.engine.facets))
-    sc.update(pose.T, zworld=z, local_offsets=False)
+    dl, sh = fold_offsets(plane.engine, solve, H, fs, 4e-4, min(progress_value, n_f - 1e-6), {}, T=pose.T)
+    sc.update(pose.T, dlocal=dl, shift=sh)
     sc.pl.camera_position = [(0.105 + 0.42 * np.cos(-1.1), 0.14 + 0.42 * np.sin(-1.1), 0.36), (0.105, 0.14, 0.0), (0, 0, 1)]
     imageio.imwrite(out_png, sc.shot())
     sc.pl.close()

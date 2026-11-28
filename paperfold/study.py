@@ -133,6 +133,10 @@ def evaluate(params: dict, use_surrogate: bool = False, gusts: bool | None = Non
         if plane.pose.unreached or plane.mass < 0.0045:
             res["why"] = "fold failed"
             return res
+        from .geometry.kinematics import crease_gaps
+        if crease_gaps(d.engine, plane.pose):
+            res["why"] = "fold tears the paper (crease open in the 3D shape)"
+            return res
         tab, modal = build_table(plane, alphas=np.arange(-30, 50.01, 2.5), betas=np.array([-10.0, 0.0, 10.0]),
                                  speeds=np.array([2.0, 4.0, 6.5, 10.0, 15.0]), n_modes=8)
         v_div = modal.divergence_speed() if modal is not None else float("inf")

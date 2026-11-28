@@ -85,12 +85,12 @@ def _sheet(P):
 
 def finish(e: FoldEngine, P: dict, W: float, H: float, name: str, family: str):
     """Centre fold, winglets, elevators, wing folds; returns a Design."""
-    from .designs import Design
+    from .designs import Design, half_selectors
     c = W / 2
+    l_split = min(f.layer for f in e.facets)
     e.fold((c, -0.1), (c, H + 0.1), moving_point=(c - 0.02, H * 0.4), kind="mountain", role="centre",
            name="Fold in half", description="Fold the plane in half along the centre line, flaps outside.")
-    right_sel = lambda f: f.rep_point()[0] > c
-    left_sel = lambda f: f.rep_point()[0] < c
+    right_sel, left_sel = half_selectors(l_split)
     x0, y0, x1, y1 = e.bounds()
     if P["winglet"] > 1e-3:
         xw = x1 - P["winglet"]
@@ -141,6 +141,9 @@ def build_lock(P: dict, name: str = "lock"):
     y2 = H - c - P["lock_drop"]
     e.fold((-0.1, y2), (W + 0.1, y2), moving_point=(c, H - 1e-3), kind="valley", role="nose",
            name="Fold the nose down", description="Fold the nose triangle down along the bottom of the flaps.")
+    # layers of the nose triangle right after it is folded down; the corner folds below carry parts of it into the
+    # corner flaps (new layers) - those belong to the flaps and must not move with the lock tip
+    tri_layers = {f.layer for f in e.facets if f.rep_point()[1] > y2 - 1e-6}
     tip_y = 2 * y2 - H
     t3 = math.radians(P["lock_angle"])
     for sgn, side in ((1, "right"), (-1, "left")):
@@ -149,7 +152,9 @@ def build_lock(P: dict, name: str = "lock"):
         e.fold(a - d * 0.3, a + d * 0.6, moving_point=(c + sgn * (c - 1e-3), y2 - 1e-3), kind="valley", role="nose",
                name=f"{side.title()} corner to centre again", description="Fold the new corner towards the centre over the triangle.")
     y4 = tip_y + P["lock_frac"] * (y2 - tip_y)
-    tri = lambda f: f.rep_point()[1] > y2 - 1e-6           # facets from the nose triangle (sheet coords)
+    # facets of the nose triangle still lying in its own layers (selecting by sheet position alone also took the
+    # triangle parts already folded into the corner flaps and tore them off along the nose crease)
+    tri = lambda f: f.rep_point()[1] > y2 - 1e-6 and f.layer in tri_layers
     e.fold((-0.1, y4), (W + 0.1, y4), moving_point=(c, tip_y + 1e-3), kind="valley", select=tri, role="nose",
            name="Lock fold", description="Fold the small triangle tip up over the flaps to lock them.")
     return finish(e, P, W, H, name, "lock")

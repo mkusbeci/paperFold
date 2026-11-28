@@ -87,6 +87,19 @@ class Design:
     notes: list = field(default_factory=list)
 
 
+def half_selectors(l_split: int):
+    """Facet selectors for the two halves of the stack after the centre (mountain) fold.
+
+    The centre fold puts every moving facet below all existing layers (layer < ``l_split``, the lowest layer before
+    the fold) and leaves the other half at layer >= ``l_split``; later right-side folds are valleys (moved paper goes
+    on top) and left-side folds mountains (underneath), so the split stays valid. Selecting by the facet's position
+    on the *flat sheet* (sheet x > centre) was wrong: corner flaps that reach across the centre line are creased by
+    the centre fold and their tips end up in the other half's stack, so a wing fold pulled a layer out from inside
+    the opposite half and left the other half's tip behind: impossible layer order (paper through paper in the fold
+    animation). The 3D surface set is unchanged (the two tips coincide when folded); elastic results move ~0.1 %."""
+    return (lambda f: f.layer >= l_split), (lambda f: f.layer < l_split)
+
+
 def _line_exit(engine: FoldEngine, p, d, ymin=-1.0):
     """Far point along p + t d (long enough to cross the whole stack)."""
     d = np.asarray(d, float) / np.linalg.norm(d)
@@ -131,10 +144,10 @@ def build_classic(params: dict | None = None, name: str = "classic") -> Design:
                name="Fold the tip down", description=f"Fold the nose tip down by {P['nose_drop']*1000:.0f} mm.")
 
     # 5: centre fold (left half tucked underneath -> flaps outside) -------------------
+    l_split = min(f.layer for f in e.facets)
     e.fold((c, -0.1), (c, H + 0.1), moving_point=(c - 0.02, H * 0.4), kind="mountain", role="centre",
            name="Fold in half", description="Fold the plane in half along the centre line, flaps outside.")
-    right_sel = lambda f: f.rep_point()[0] > c      # facets from the right half of the sheet
-    left_sel = lambda f: f.rep_point()[0] < c
+    right_sel, left_sel = half_selectors(l_split)
 
     # stack now spans X in [c, W]; X - c = distance from keel bottom
     x0, y0, x1, y1 = e.bounds()

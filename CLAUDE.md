@@ -121,6 +121,32 @@ check `data/logs/train_loop_3.log` and the Train page.
   `status='flatflap'` (kept on disk, excluded from all 'done' queries; DB backup `data/paperfold_backup_20261128_preflatflap.db`).
   The run-4 "RANS verification", the old VLM–RANS RMS numbers and the GP trained before that date are invalid.
   Lesson: check that the high-fidelity geometry is the same object as the low-fidelity one (diff the STL).
+* **Fold animation: paper through paper (fixed 2026-11-28).** Three causes: (1) `fold_frames` added layer offsets
+  to world z with the stacking of the last *completed* fold - a rotating flap kept vertical offsets (own layers
+  collapsed/inverted past 90°) and sank into the layers it lands on, popping on top at the end; (2) all layers of a
+  flap rotated about one crease axis at the stack base, so upper layers swung into the stationary stack; (3) the
+  wing / winglet / elevator folds selected facets by *sheet* position (`rep_point()[0] > c`): corner-flap tips that
+  cross the centre line end up in the other half's stack after the centre fold, so the right wing pulled a layer
+  out from inside the left half. Fix: `foldrender.fold_offsets` (each moving layer turns about its own hinge height
+  (h_pre + h_post)/2, stationary layers blend while the flap is steep, mountain folds animated relative to the
+  stationary stack + rigid lift), `designs.half_selectors` (select by layer side of the centre fold), sliver
+  heights in `_heights`. `foldrender.fold_penetrations(params)` counts events (arrow 0, champion: only the
+  Nakamura lock tuck, where real paper bends). Geometry unchanged (same 3D surfaces), elastic results ~0.1 %.
+* **Torn creases in the 3D pose (fixed 2026-11-28).** `kinematics.crease_gaps(eng, pose)` = creases whose two facets
+  do not meet in 3D. Before the fix 49/60 sampled lock and 18/60 classic designs were torn (up to 254 mm). Causes:
+  (1) `find_links` accepted facets touching only at a vertex as hinges (10 µm buffered overlap) and links whose
+  flat-folded placements are not a reflection about the crease; the BFS tree then placed facets through them. Now a
+  link must be >= 0.1 mm long and consistent with the engine (reflection about the crease, or identity if flat).
+  (2) the Nakamura lock fold selected "nose triangle" facets by sheet position and tore off triangle parts already
+  folded into the corner flaps -> now only the triangle's own layers (`tri_layers`). The study rejects designs with
+  open creases ("fold tears the paper"). 59 RANS runs of 24 torn designs relabelled `status='torn'`
+  (DB backup `paperfold_backup_20261128_pretorn.db`); acceptance candidates 190/296/297/299 and finalists 314/316
+  re-swept. Impact on run 5's low-fi scores small (top-30 lock mean -0.07, classic -0.03; family bests unchanged),
+  former champion 315 bit-identical; new champion 318 (from 299, torn before - 0.5 % ahead of 315). Lesson: test
+  physical invariants of the geometry, not only plausibility.
+* **Final soundtrack (chosen by the author, 2026-11-28):** `01_full_workflow_v2_B` → `05_short_clips_and_reels_B` →
+  `02_ultimate_study_A`, `--switch-chapters 4,8 --xfade 4` (tracks in `<promo>/soundtracks/`), output
+  `<promo>/final/paperfold_final_music.mp4`.
 * `scripts/final_video.py` (+ `--preview` PNG per second in data/shots) is the final long-form video;
   `scripts/add_soundtrack.py` chains tracks with crossfades at chapter times (`--chapters ... --switch-chapters`).
 

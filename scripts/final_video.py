@@ -950,16 +950,17 @@ def ch_surrogate(f: Film, S: StudyData):
     groups = {}
     for r in allr:
         b = r.get("batch") or ""
-        if r.get("status") not in ("done", "flatflap"):
+        if r.get("status") not in ("done", "flatflap", "torn"):
             continue
         g = ("superseded (no elevator in CFD)" if r.get("status") == "flatflap" else
+             "superseded (torn 3D shape)" if r.get("status") == "torn" else
              "study hall of fame" if b == "study_verify" else "RANS acceptance" if b.startswith("rans_acceptance") else
              "active learning" if b.startswith("al") else
              "presets" if b == "presets" else "Latin hypercube" if b.startswith("lhs") else "other")
         groups.setdefault(g, []).append(r)
     cols = {"presets": "#c792ea", "Latin hypercube": "#4fb3ff", "study hall of fame": "#ffb547",
             "active learning": "#4cd39b", "RANS acceptance": "#ff6b6b", "other": "#8b9bab",
-            "superseded (no elevator in CFD)": "#4a5562"}
+            "superseded (no elevator in CFD)": "#4a5562", "superseded (torn 3D shape)": "#6b5a4a"}
     for g, rr in groups.items():
         if g == "other":
             continue
@@ -1363,7 +1364,8 @@ def ch_results(f: Film, S: StudyData, flights=None):
     ld = max((r["cfd"]["CL"] / max(r["cfd"]["CD"], 1e-4) for r in rans), default=None)
     foot = (f"RANS-verified: best L/D {ld:.1f}  ·  " if ld else "") + \
            f"{len(S.evals):,} designs evaluated  ·  {len(db.runs('done'))} RANS runs" + \
-           (f" (+{len(db.runs('flatflap'))} superseded)" if db.runs("flatflap") else "")
+           (f" (+{len(db.runs('flatflap')) + len(db.runs('torn'))} superseded)"
+            if db.runs("flatflap") or db.runs("torn") else "")
     f.chapters.append({"num": 9, "title": "Results", "t": round(f.t, 2)})
     f.fade_to(ov.card(W, H, "The champion", sub, None, foot), 0.6)
     f.hold(6.0)

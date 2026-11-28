@@ -25,25 +25,39 @@ limit 15°), swept again and flown with no shift. Accepted = stable trim from th
 
 | design | family | elevator | RANS trim / margin | score | mean | worst | gusts |
 |---|---|---|---|---|---|---|---|
-| **315** (from 298) | Nakamura lock | 10° → 15° | 6.9° / 14 % | **15.22** | 15.3 m | 12.2 m | 17.6 m |
-| 316 (from 190) | Nakamura lock | 9.9° → 15° | 7.8° / 11 % | 15.19 | 14.9 m | 13.6 m | 17.0 m |
-| 314 (from 296) | Nakamura lock | 9.8° → 15° | 6.9° / 13 % | 14.96 | 15.1 m | 11.7 m | 17.5 m |
-| 313 (from 295) | classic | 11.9° → 12.8° | 5.2° / 7 % | 13.66 | 13.3 m | 10.8 m | 16.6 m |
-| arrow (design 4) | classic preset | 5° | 4.9° / 16 % | 8.90 | 9.0 m | 5.3 m | 11.7 m |
+| **318** (from 299) | Nakamura lock | 10° → 15° | 7.0° / 14 % | **15.29** | 15.4 m | 12.2 m | 17.7 m |
+| 315 (from 298) | Nakamura lock | 10° → 15° | 6.9° / 14 % | 15.22 | 15.3 m | 12.2 m | 17.6 m |
+| 319 (from 296) | Nakamura lock | 9.8° → 14.9° | 6.7° / 14 % | 14.98 | 15.2 m | 11.5 m | 17.6 m |
+| 317 (from 295) | classic | 11.9° → 12.8° | 5.2° / 7 % | 13.63 | 13.2 m | 10.8 m | 16.6 m |
+| arrow (design 4) | classic preset | 5° | 4.9° / 16 % | 8.89 | 9.0 m | 5.3 m | 11.7 m |
 
-**Champion: design 315, Nakamura lock on a portrait sheet** – lock angle 35°, lock fraction 0.12, shallow keel
-(11/12 mm), slight anhedral (−1.6°), no winglets, elevator slits 22 × 17 mm at 15° up. Throws 16.5 / 12.2 / 17.2 m,
-+70 % mean distance vs the arrow on the same footing (both on their own RANS sweeps).
+**Champion: design 318, Nakamura lock on a portrait sheet** – lock angle 36°, lock gap 0, lock fraction 0.12,
+shallow keel (10/11 mm), dihedral 0.8°, no winglets, elevator slits 25 × 19 mm at 15° up. Throws 16.6 / 12.2 /
+17.3 m, L/D ≈ 5.3 at its RANS trim, +71 % mean distance vs the arrow on the same footing (both on their own RANS
+sweeps). Design 315 (from 298) is a statistical tie (0.5 % lower score); 318's parent 299 had torn 3D geometry
+until the fix below, so its earlier CFD was invalid.
 
 ## CFD geometry error found in stage F
 
 The RANS surface was exported from the vortex lattice, where elevator flaps stay flat in the wing plane (the VLM
 only rotates their normals). Every RANS run of a design with elevator slits before 2026-11-28 simulated an
 undeflected elevator: 499 runs (226 designs) relabelled `flatflap`; 178 valid runs remain. Fix:
-`panels.deflect_flaps`. On 91 paired cases (19 designs) the VLM − RANS RMS fell CL 0.061 → 0.050,
-CD 0.016 → 0.015, Cm 0.028 → 0.019 (Cm bias +0.021 → +0.012). With the flat elevator the lock finalists had no RANS
-trim at all; with the real geometry all four pass. Run 5's stage C/D surrogate (trained on 410 runs, mostly flat
-elevators) is therefore not trusted; retrained on the 173 clean runs only ΔCY passes the quality gate.
+`panels.deflect_flaps`. On 71 paired cases (15 designs with intact geometry) the VLM − RANS RMS fell
+CL 0.055 → 0.050, CD 0.017 → 0.016, Cm 0.022 → 0.016 (Cm bias +0.016 → +0.009). With the flat elevator the lock
+finalists had no RANS trim at all; with the real geometry all four pass. Run 5's stage C/D surrogate (trained on
+410 runs, mostly flat elevators) is therefore not trusted; retrained on the 161 valid runs no coefficient passes
+the quality gate (flights use the low-fidelity tables).
+
+## Torn 3D shapes found in the review loop
+
+Chasing "paper passes through paper" in the fold animation (author's video review) led to two fold-engine errors
+(wing / lock folds selecting paper by its position on the flat sheet) and to a check of a physical invariant –
+every crease must join its two facets in the shaped airplane. It failed for 49/60 sampled lock and 18/60 classic
+designs (gaps up to 254 mm): the pose solver hinged facets that only touched at a point or whose flat-folded
+placements were inconsistent. Fixed (`kinematics.find_links`, `kinematics.crease_gaps`, study rule "fold tears the
+paper"); 59 RANS runs of 24 torn designs superseded, six acceptance designs re-swept, stage F repeated. Impact on
+the low-fidelity search was small (top-30 lock scores −0.07 on average, classic −0.03, family bests unchanged); the
+runner-up order of the lock finalists changed.
 
 ## Lessons
 
@@ -54,6 +68,8 @@ elevators) is therefore not trusted; retrained on the 173 clean runs only ΔCY p
 * Two models that share geometry code share its bugs: diff the high-fidelity geometry against the design (here:
   two STLs with elevator 10° vs 15° differed by 0.5 mm).
 * The elevator authority of 15° slits is the limiting factor for the lock designs (the re-trim wanted more).
+* Test physical invariants of the geometry ("every crease joins two facets"), not only plausibility of results.
+* Keep a human in the loop: the deepest bug of the final day started with a reviewer noticing a visual glitch.
 
 ---
 
