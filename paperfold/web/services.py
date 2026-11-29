@@ -269,14 +269,18 @@ def aero_field(params: dict, alpha: float, beta: float, V: float, elastic: bool 
 # --------------------------------------------------------------------------- flight
 def get_table(params: dict, use_surrogate: bool = True, progress=None):
     p = full_params(params)
-    model, info = _surrogate() if use_surrogate else (None, None)
-    mid = info["id"] if info else 0
-    key = pkey(p, f"m{mid}")
+    # the low-fidelity tables carry the cross-validated RANS calibration (surrogate.calib) whenever it passes its
+    # gate; the GP correction learnt RANS - *uncalibrated* VLM, so it is not stacked on top (double counting)
+    from ..surrogate.calib import load_active
+    cal = load_active()
+    model, info = None, None
+    mid = f"c{cal['version']}" if cal else "c0"
+    key = pkey(p, mid)
     TABLE_DIR.mkdir(parents=True, exist_ok=True)
     path = TABLE_DIR / f"{key}.npz"
 
     def mk():
-        base_path = TABLE_DIR / f"{pkey(p, 'm0')}.npz"
+        base_path = TABLE_DIR / f"{pkey(p, mid)}.npz"
         if base_path.exists():
             tab = AeroTable.from_npz(base_path)
         else:

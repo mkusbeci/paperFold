@@ -16,7 +16,7 @@ TAPER = 10.0
 def rans_points(design_id: int, V: float = 5.0) -> dict:
     """{alpha: RANS coefficient dict} of the finished beta = 0 runs of a design at speed V."""
     from ..surrogate import db
-    rows = db.q("select alpha, cfd from cfd_runs where design_id=? and status='done' and V=? and beta=0 "
+    rows = db.q("select alpha, cfd from cfd_runs where design_id=? and status='done' and V=? and beta=0 and aeroelastic=1 "
                 "order by alpha", (design_id, V))
     pts = {}
     for r in rows:

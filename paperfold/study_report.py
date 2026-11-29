@@ -117,18 +117,22 @@ def write_report(study, make_video: bool = True) -> Path:
             imageio.imwrite(out / f"template_{k + 1}.png", img)
     except Exception as ex:
         print("template rendering failed:", ex)
+    fc = study.state.get("final_calib")
     lines = ["# The search for the ultimate paper airplane", "",
              f"Study finished {time.strftime('%Y-%m-%d %H:%M')} · {len(ev)} evaluations · "
              f"{sum(1 for e in ev if e.get('valid'))} valid designs.", "",
              f"Score = {_score_text(study)}; three standard throws from 1.8 m "
              "(6.5 m/s at 3°, 5 m/s at 0°, 8 m/s at 6°), gusts: σ = 0.4 m/s, 3 realisations. Low-fidelity physics (elastic VLM + 6-DOF); "
              "hall-of-fame designs verified with RANS; final ranking with the quality-gated surrogate correction "
-             "and gust robustness (σ = 0.4 m/s).", "", "## Families", "",
+             "and gust robustness (σ = 0.4 m/s)." + (
+                 f" Scores ranked with the final RANS calibration {fc} (stages R/B2/D re-scored the designs found "
+                 "with earlier calibrations)." if fc else ""), "", "## Families", "",
              "| family | evaluated | valid | best score | best distance |", "|---|---|---|---|---|"]
     for fam in ("classic", "lock", "wide"):
         f = [e for e in ev if e.get("family") == fam]
         v = [e for e in f if e.get("valid")]
-        b = max(v, key=lambda e: e["score"]) if v else None
+        vf = [e for e in v if fc is None or e.get("calibration") == fc]
+        b = max(vf, key=lambda e: e["score"]) if vf else None
         lines.append(f"| {fam} | {len(f)} | {len(v)} ({100 * len(v) / max(1, len(f)):.0f} %) | "
                      f"{b['score']:.2f} | {b['distance']:.2f} m |" if b else f"| {fam} | {len(f)} | 0 | - | - |")
     lines += ["", "## Hall of fame", "",

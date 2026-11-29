@@ -4,7 +4,7 @@
                                          [--preview]
 
 Chapters: 0 opening + pipeline · 1 design & fold · 2 paper structure & aeroelasticity · 3 aerodynamics (VLM)
-· 4 RANS CFD · 5 surrogate & quality gate · 6 the search (study) · 7 RANS acceptance · 8 flight (calm + gusts)
+· 4 RANS CFD · 5 RANS calibration & surrogate · 6 the search (study) · 7 RANS acceptance · 8 flight (calm + gusts)
 · 9 results.  With ``<study>/report/acceptance.json`` (``scripts/rans_acceptance.py``) the champion is the
 RANS-accepted design and flights use RANS-anchored aero tables (``paperfold.flight.anchor``).
 
@@ -210,7 +210,10 @@ def lineup(v, items, seconds, caption, sub="", aero=True):
                                  tip_radius=0.12, shaft_radius=0.04), color="#ff6b6b")
             label = label + "\n" + (f"L/D {mk['LD']:.1f} · margin {100 * mk['sm']:.0f} %" if mk["trimmed"]
                                     else f"no stable trim (margin {100 * mk['sm']:.0f} % at 8°)")
-        pl.add_point_labels([[0.0, off[1], 0.125]], [label], font_size=22, text_color=color, shape=None,
+        # label right above this airplane's markers (a fixed point in space drifted onto the neighbours)
+        lab_pt = np.asarray(p.cg, float) - c0 + off
+        lab_pt[2] = float(p.mesh.V3[:, 2].max() - c0[2]) + 0.045
+        pl.add_point_labels([lab_pt], [label], font_size=22, text_color=color, shape=None,
                             show_points=False, always_visible=True)
     nf = int(seconds * v.fps)
     R = 0.30 + 0.20 * n
@@ -269,7 +272,8 @@ class StudyData:
         if c:
             self.winner = {"family": c["family"], "params": c["params"], "distance": c["distance"], "worst": c["worst"],
                            "gust_mean": c["gust_mean"], "score": c["score_v2"], "design_id": c["id"],
-                           "rans_trim": c["rans_trim"], "accepted": True}
+                           "rans_trim": c["rans_trim"], "accepted": True,
+                           "elevator_from": c.get("elevator_from"), "elevator": c.get("elevator"), "from": c.get("from")}
 
     def anchor(self, params, retrim_alpha=None):
         """RANS anchor for a design with an alpha sweep in the database (None otherwise)."""
@@ -295,8 +299,10 @@ class StudyData:
 
     def champions(self):
         out = {}
+        fc = self.state.get("final_calib")
         for fam in ("classic", "lock", "wide"):
-            ok = [e for e in self.evals if e.get("family") == fam and e.get("valid")]
+            ok = [e for e in self.evals if e.get("family") == fam and e.get("valid")
+                  and (fc is None or e.get("calibration") == fc)]
             if ok:
                 out[fam] = max(ok, key=lambda e: e["score"])
         return out
@@ -333,7 +339,7 @@ def ch_opening(f: Film, S: StudyData):
         (0.56, 0.20, 0.17, 0.13, "score &\nrules check", "#ffb547"),
         (0.30, 0.20, 0.20, 0.13, "evolution strategy\n(per family)", "#c792ea"),
         (0.58, 0.74 - 0.03, 0.17, 0.11, "OpenFOAM RANS", "#ff6b6b"),
-        (0.78, 0.74 - 0.03, 0.18, 0.11, "surrogate ΔC\n(quality-gated)", "#ff6b6b"),
+        (0.78, 0.74 - 0.03, 0.18, 0.11, "RANS calibration\n(quality-gated)", "#ff6b6b"),
     ]
     arrows = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7), (7, 0), (3, 8), (8, 9), (9, 4)]
     nb = len(boxes)
@@ -428,11 +434,67 @@ def template_frame(params):
 
 
 # ----------------------------------------------------------------------------------------------- 2 structure
+def layers_view(f: Film, S: StudyData):
+    """Where the weight is: layer-count map of the champion; the CoM moves from where a single-thickness airplane
+    would have it (behind the neutral point) to its real position as the stacked layers are counted."""
+    from matplotlib.colors import BoundaryNorm
+    from paperfold.viz.layers import layer_data
+    win = S.winner["params"]
+    plane = sv.get_plane(win)
+    ld = layer_data(plane)
+    anc = {"design_id": S.winner["design_id"]} if S.winner.get("design_id") else None
+    mk = aero_markers(win, anchor=anc)
+    nmax = ld["max_layers"]
+    cmap = plt.get_cmap("YlOrBr", nmax)
+    norm = BoundaryNorm(np.arange(0.5, nmax + 1.5), cmap.N)
+    x0, x1 = ld["gx"][0] * 1e3, ld["gx"][-1] * 1e3
+    y0, y1 = ld["gy"][0] * 1e3, ld["gy"][-1] * 1e3
+    xs, xc = ld["x_single"] * 1e3, ld["cg"][0] * 1e3
+    xnp = mk["np"][0] * 1e3 if mk else None
+    nfr = int(2.5 * f.fps)
+    for k in range(nfr + 1):
+        u = min(1.0, max(0.0, (k - 0.2 * nfr) / (0.8 * nfr)))
+        u = u * u * (3 - 2 * u)
+        fig = new_fig()
+        ax = fig.add_axes([0.07, 0.10, 0.62, TOP - 0.14])
+        im = ax.imshow(np.where(ld["count"] > 0, ld["count"], np.nan), extent=(x0, x1, y0, y1), origin="lower",
+                       cmap=cmap, norm=norm, interpolation="nearest")
+        cax = fig.add_axes([0.70, 0.14, 0.012, TOP - 0.22])
+        cb = fig.colorbar(im, cax=cax, ticks=range(1, nmax + 1))
+        cb.set_label("layers of paper", fontsize=15)
+        ax.set_aspect("equal")
+        ax.grid(False)
+        ax.set_xlabel("distance from the nose [mm]")
+        ax.set_ylabel("span [mm]")
+        ax.plot(xs, 0, "o", ms=22, mfc="none", mec="#aab4c0", mew=3)
+        ax.annotate("", xy=(xs + u * (xc - xs), 0), xytext=(xs, 0),
+                    arrowprops=dict(arrowstyle="-|>", color="#ff6b6b", lw=3, mutation_scale=26))
+        if xnp is not None:
+            ax.plot(xnp, 0, "o", ms=16, color="white", mec="k", mew=2)
+        ax.plot(xs + u * (xc - xs), 0, "o", ms=22, color="#ff6b6b", mec="k", mew=2)
+        from PIL import Image
+        img = Image.fromarray(fig_img(fig))
+        txt = (f"{plane.mass * 1e3:.2f} g = one A4 sheet\n\nup to {nmax} layers at the nose\n\n"
+               f"grey ring: CoM if the airplane were one layer thick\n\nred: CoM with every folded layer "
+               f"({xs - xc:.0f} mm further forward)\n\n" + ("white: neutral point" + (
+                   " - the CoM must be ahead of it" if xnp is not None else "") if xnp is not None else ""))
+        ov.draw_text(img, txt, (int(0.76 * W), int(0.24 * H), int(0.97 * W), int(0.92 * H)), 26, ov.FG, shadow=False)
+        f.caption("2 · Where the weight is: every fold stacks another layer of paper",
+                  "two layers weigh twice as much as one - the folded nose makes the airplane nose-heavy, and that is "
+                  "what lets it glide")
+        if k == 0:
+            f.fade_to(np.asarray(img), 0.5, overlay=True)
+        else:
+            f.add(np.asarray(img))
+    f.hold(5.0)
+
+
 def ch_structure(f: Film, S: StudyData):
     win = S.winner["params"]
     f.chapter(2, "Paper structure & aeroelasticity",
               "80 g/m² paper as a discrete elastic shell: every layer, crease and lock modelled; "
               "linear modal coupling with the aerodynamics")
+    layers_view(f, S)
     plane = sv.get_plane(win)
     am, modal = sv.get_aero(win)
     V0 = plane.mesh.V3
@@ -771,17 +833,28 @@ def flap_fix_frame(f: Film, S: StudyData):
 
 
 # ----------------------------------------------------------------------------------------------- study stage map
+def fx_last_d(S: StudyData) -> int:
+    """Length of the tail of the evaluations holding the last stage-D batch (D may have run before stage R)."""
+    r = max((i for i, e in enumerate(S.evals) if e.get("tag") == "R"), default=-1)
+    return len(S.evals) - r - 1
+
+
 def study_facts(S: StudyData) -> dict:
     """Numbers for the stage map, read from the study's evaluations and log."""
     import re
-    tags = [str(e.get("tag", ""))[:1] for e in S.evals]
-    fx = {"nA": tags.count("A"), "nB": tags.count("B"), "nD": tags.count("D"), "hours": {}, "trained": [],
-          "al_rounds": 0, "al_runs": 0, "c_runs": 0}
+    tags = [str(e.get("tag", "")) for e in S.evals]
+    fc = S.state.get("final_calib")
+    R = [e for e in S.evals if e.get("tag") == "R"]
+    fx = {"nA": sum(t == "A" for t in tags), "nB": sum(t.startswith("B_") for t in tags),
+          "nB2": sum(t.startswith("B2_") for t in tags), "nR": len(R), "nR_valid": sum(1 for e in R if e.get("valid")),
+          "nD": sum(1 for e in S.evals[len(S.evals) - fx_last_d(S):] if e.get("tag") == "D"),
+          "hours": {}, "trained": [], "al_rounds": 0, "al_runs": 0, "c_runs": 0, "c_designs": 0, "calib": [],
+          "final_calib": fc}
     lp = S.folder / "study.log"
     for ln in (lp.read_text(encoding="utf-8", errors="ignore").splitlines() if lp.exists() else []):
-        m = re.search(r"stage (\w) finished in ([\d.]+) h", ln)
+        m = re.search(r"stage (\w+) finished in ([\d.]+) h", ln)
         if m:
-            fx["hours"][m.group(1)] = float(m.group(2))
+            fx["hours"][m.group(1)] = fx["hours"].get(m.group(1), 0.0) + float(m.group(2))
         m = re.search(r"retrained n=(\d+)", ln)
         if m:
             fx["trained"].append(int(m.group(1)))
@@ -789,145 +862,191 @@ def study_facts(S: StudyData) -> dict:
         if m:
             fx["al_rounds"] += 1
             fx["al_runs"] += int(m.group(1))
-        m = re.search(r"stage C: queued (\d+) RANS runs", ln)
+        m = re.search(r"stage C: queued (\d+) RANS runs for (\d+) designs", ln)
         if m:
-            fx["c_runs"] = int(m.group(1))
+            fx["c_runs"], fx["c_designs"] = int(m.group(1)), int(m.group(2))
+        m = re.search(r"calibration refit \((.+?)\): (\d+) designs, n=(\d+), LOO-design RMSE Cm ([\d.]+) vs ([\d.]+) "
+                      r"\(gate (\w+)\), CL ([\d.]+) vs ([\d.]+) \(gate (\w+)\), version (\w+)", ln)
+        if m:
+            g = m.groups()
+            fx["calib"].append({"why": g[0], "designs": int(g[1]), "n": int(g[2]), "cm": (float(g[3]), float(g[4])),
+                                "gate_cm": g[5] == "True", "cl": (float(g[6]), float(g[7])), "gate_cl": g[8] == "True",
+                                "version": g[9]})
     return fx
 
 
-_SM_STAGES = ["A", "B", "C", "D", "E", "F"]
-_SM_COL = {"A": "#4fb3ff", "B": "#4fb3ff", "C": "#ff6b6b", "D": "#ffb547", "E": "#8b9bab", "F": "#4cd39b"}
-_GREEN, _ORANGE = "#4cd39b", "#ffb547"
+_SM_STAGES = ["A", "B", "C", "R", "D", "E", "F"]
+_SM_COL = {"A": "#4fb3ff", "B": "#4fb3ff", "C": "#ff6b6b", "R": "#ffb547", "D": "#ffb547", "E": "#8b9bab",
+           "F": "#4cd39b"}
+_GREEN, _ORANGE, _CAL = "#4cd39b", "#ffb547", "#4fd1c5"
+_SM_BX = {k: (0.03 + i * 0.138, 0.52, 0.115, 0.19) for i, k in enumerate(_SM_STAGES)}
+_SM_CAL = (0.03, 0.28, 0.667, 0.12)         # RANS calibration band under A..D
+_SM_GP = (0.25, 0.04, 0.23, 0.14)           # Gaussian process under C
+# arrows: name -> (x, y_from, y_to, colour); calibration used in A, B, R(+B2), D; refit from C; GP trained / used in C
+_SM_ARROWS = {
+    "cal_A": (0.0875, _SM_CAL[1] + _SM_CAL[3], _SM_BX["A"][1], _ORANGE),
+    "cal_B": (0.2255, _SM_CAL[1] + _SM_CAL[3], _SM_BX["B"][1], _ORANGE),
+    "cal_refit": (0.322, _SM_BX["C"][1], _SM_CAL[1] + _SM_CAL[3], _GREEN),
+    "gp_train": (0.363, _SM_BX["C"][1], _SM_GP[1] + _SM_GP[3], _GREEN),
+    "gp_al": (0.405, _SM_GP[1] + _SM_GP[3], _SM_BX["C"][1], _ORANGE),
+    "cal_R": (0.5015, _SM_CAL[1] + _SM_CAL[3], _SM_BX["R"][1], _ORANGE),
+    "cal_D": (0.6395, _SM_CAL[1] + _SM_CAL[3], _SM_BX["D"][1], _ORANGE),
+}
+_SM_ORDER = ["cal_A", "cal_B", "cal_refit", "gp_train", "gp_al", "cal_R", "cal_D"]
 
 
 def stage_map_frame(S: StudyData, fx: dict, lit: set, show: set):
-    """One frame of the study-stage map. ``lit``: highlighted stages; ``show``: elements drawn
-    ('gp', 'train', 'al', 'use', 'tagsAB', 'tagF')."""
+    """One frame of the study-stage map. ``lit``: highlighted stages; ``show``: elements drawn ('cal', 'gp',
+    'tagF' and the arrow names of _SM_ARROWS)."""
     from PIL import Image
+    from matplotlib.patches import Ellipse
     h = fx["hours"]
 
-    def hrs(k):
-        return f"  ·  {h[k]:.1f} h" if k in h else ""
+    def hrs(*ks):
+        t = sum(h.get(k, 0.0) for k in ks)
+        return f"  ·  {t:.1f} h" if t else ""
+    nR = fx["nR"]
     names = {"A": ("A  Explore", f"{fx['nA']:,} designs, Latin hypercube{hrs('A')}"),
              "B": ("B  Optimise", f"{fx['nB']:,} designs, evolution strategy{hrs('B')}"),
-             "C": ("C  Verify", f"RANS sweeps of the hall of fame + active learning{hrs('C')}"),
-             "D": ("D  Re-rank", f"top {fx['nD']} designs again, with corrected aero + gusts"),
+             "C": ("C  Verify", f"RANS of the top {fx['c_designs'] or ''} designs + active learning{hrs('C')}"),
+             "R": ("R  Re-score", f"{nR} top designs with the final calibration, then {fx['nB2']} more in a "
+                                  f"short re-optimisation{hrs('R', 'B2')}"),
+             "D": ("D  Re-rank", f"top {fx['nD']} again, final calibration + gusts"),
              "E": ("E  Report", "hall of fame, charts, crease templates"),
-             "F": ("F  RANS acceptance", "best designs flown on their own RANS polars")}
-    bx = {k: (0.03 + i * 0.161, 0.47, 0.135, 0.21) for i, k in enumerate(_SM_STAGES)}
-    gp = (0.33, 0.06, 0.34, 0.17)
+             "F": ("F  RANS acceptance", "finalists flown on their own RANS polars")}
     fig = new_fig()
     ax = fig.add_axes([0, 0, 1, 1])
     ax.set_xlim(0, 1); ax.set_ylim(0, 1); ax.axis("off")
     fig.patch.set_facecolor("#0f1419")
     for k in _SM_STAGES[:-1]:
-        x, y, w, hh = bx[k]
-        ax.annotate("", xy=(x + w + 0.026, y + hh / 2), xytext=(x + w, y + hh / 2),
-                    arrowprops=dict(arrowstyle="-|>", color="#56667a", lw=2.0, mutation_scale=18))
+        x, y, w, hh = _SM_BX[k]
+        ax.annotate("", xy=(x + w + 0.021, y + hh / 2), xytext=(x + w, y + hh / 2),
+                    arrowprops=dict(arrowstyle="-|>", color="#56667a", lw=2.0, mutation_scale=16))
     for k in _SM_STAGES:
-        x, y, w, hh = bx[k]
+        x, y, w, hh = _SM_BX[k]
         on = not lit or k in lit
         ax.add_patch(plt.Rectangle((x, y), w, hh, facecolor=_SM_COL[k] + ("40" if on else "10"),
                                    edgecolor=_SM_COL[k] if on else "#3a4654", lw=4 if (lit and k in lit) else 2))
-    arrows = []     # (x, y_from, y_to, colour)
+    if "cal" in show:
+        x, y, w, hh = _SM_CAL
+        ax.add_patch(plt.Rectangle((x, y), w, hh, facecolor=_CAL + "30", edgecolor=_CAL, lw=3.5, zorder=2))
     if "gp" in show:
-        x, y, w, hh = gp
-        ax.add_patch(plt.Rectangle((x, y), w, hh, facecolor="#c792ea40", edgecolor="#c792ea", lw=4))
-    if "train" in show:
-        arrows.append((0.372, bx["C"][1], gp[1] + gp[3], _GREEN))
-    if "al" in show:
-        arrows.append((0.455, gp[1] + gp[3], bx["C"][1], _ORANGE))
-    if "use" in show:
-        arrows.append((0.600, gp[1] + gp[3], bx["D"][1], _ORANGE))
+        x, y, w, hh = _SM_GP
+        ax.add_patch(plt.Rectangle((x, y), w, hh, facecolor="#c792ea40", edgecolor="#c792ea", lw=3.5, zorder=2))
     badges = []
-    for k, (x, ya, yb, col) in enumerate(arrows):
-        ax.annotate("", xy=(x, yb), xytext=(x, ya),
-                    arrowprops=dict(arrowstyle="-|>", color=col, lw=4.5, mutation_scale=30))
+    for name in [n for n in _SM_ORDER if n in show]:
+        x, ya, yb, col = _SM_ARROWS[name]
+        ax.annotate("", xy=(x, yb), xytext=(x, ya), zorder=5,
+                    arrowprops=dict(arrowstyle="-|>", color=col, lw=4.0, mutation_scale=26))
         ym = 0.5 * (ya + yb)
-        from matplotlib.patches import Ellipse
-        ax.add_patch(Ellipse((x, ym), 2 * 0.022 * H / W, 2 * 0.022, facecolor=col, edgecolor="#0f1419", lw=2, zorder=6))
+        ax.add_patch(Ellipse((x, ym), 2 * 0.019 * H / W, 2 * 0.019, facecolor=col, edgecolor="#0f1419", lw=2,
+                             zorder=6))
         badges.append((x, ym))
     img = Image.fromarray(fig_img(fig))
     for k, (x, ym) in enumerate(badges):
-        r = 0.022 * H
+        r = 0.019 * H
         cx, cy = x * W, (1 - ym) * H
-        ov.draw_text(img, str(k + 1), (int(cx - r), int(cy - r), int(cx + r), int(cy + r)), 30, (15, 20, 25),
+        ov.draw_text(img, str(k + 1), (int(cx - r), int(cy - r), int(cx + r), int(cy + r)), 26, (15, 20, 25),
                      bold=True, align="center", valign="middle", shadow=False, max_lines=1)
 
     def px(b):          # figure fractions (x, y, w, h; y up) -> pixel box (x0, y0, x1, y1; y down)
         x, y, w, hh = b
         return (int(x * W), int((1 - y - hh) * H), int((x + w) * W), int((1 - y) * H))
     for k in _SM_STAGES:
-        x, y, w, hh = bx[k]
+        x, y, w, hh = _SM_BX[k]
         on = not lit or k in lit
         c1 = ov.FG if on else (96, 108, 122)
         c2 = ov.MUTED if on else (80, 90, 102)
-        ov.draw_text(img, names[k][0], px((x + 0.008, y + hh * 0.60, w - 0.016, hh * 0.34)), 30, c1, bold=True,
+        ov.draw_text(img, names[k][0], px((x + 0.006, y + hh * 0.64, w - 0.012, hh * 0.32)), 27, c1, bold=True,
                      align="center", valign="middle", max_lines=1, shadow=False)
-        ov.draw_text(img, names[k][1], px((x + 0.008, y + 0.012, w - 0.016, hh * 0.56)), 24, c2,
+        ov.draw_text(img, names[k][1], px((x + 0.006, y + 0.008, w - 0.012, hh * 0.60)), 21, c2,
                      align="center", valign="top", shadow=False)
-    tag_col = (150, 166, 182)
-    if "tagsAB" in show:
-        ov.draw_text(img, "low fidelity only: VLM + paper shell + 6-DOF  ·  no surrogate",
-                     px((0.03, 0.385, 0.296, 0.07)), 24, tag_col, align="center", valign="middle", shadow=False)
-    if "tagF" in show:
-        ov.draw_text(img, "RANS points directly  ·  no surrogate between design and verdict",
-                     px((0.674, 0.385, 0.296, 0.07)), 24, (76, 211, 155), align="center", valign="middle", shadow=False)
+    cal = fx["calib"]
+    if "cal" in show:
+        x, y, w, hh = _SM_CAL
+        c0 = cal[0] if cal else None
+        ov.draw_text(img, "RANS calibration of the fast model", px((x + 0.008, y + hh * 0.52, 0.26, hh * 0.44)), 27,
+                     ov.FG, bold=True, align="left", valign="middle", max_lines=1, shadow=False)
+        ov.draw_text(img, "6 coefficients: pitching-moment offset + neutral-point shift and lift slope vs aspect "
+                          "ratio  ·  built into every aero table",
+                     px((x + 0.008, y + 0.006, 0.27, hh * 0.52)), 20, (190, 202, 214), align="left", valign="top",
+                     shadow=False)
+        if c0:
+            ov.draw_text(img, f"first fit before stage A: {c0['n']} RANS points of {c0['designs']} designs",
+                         px((0.43, y + hh * 0.52, 0.26, hh * 0.44)), 21, (190, 202, 214), align="left",
+                         valign="middle", shadow=False)
+        if "cal_refit" in show and len(cal) > 1:
+            c1_ = cal[1]
+            ov.draw_text(img, f"refit in C: {c1_['n']} points of {c1_['designs']} designs  ·  Cm kept, lift "
+                              f"{'kept' if c1_['gate_cl'] else 'dropped (gate)'}",
+                         px((0.43, y + 0.006, 0.26, hh * 0.52)), 21, (76, 211, 155), align="left", valign="top",
+                         shadow=False)
     if "gp" in show:
+        x, y, w, hh = _SM_GP
         tr = fx["trained"]
-        ov.draw_text(img, "Gaussian-process surrogate", px((gp[0] + 0.01, gp[1] + gp[3] * 0.55, gp[2] - 0.02,
-                                                               gp[3] * 0.38)), 30, ov.FG, bold=True, align="center",
-                     valign="middle", max_lines=1)
-        ov.draw_text(img, "learns ΔC = RANS − VLM per coefficient" +
-                     (f"  ·  trained {len(tr)}×, n = {tr[0]} → {tr[-1]} RANS runs" if tr else ""),
-                     px((gp[0] + 0.01, gp[1] + 0.01, gp[2] - 0.02, gp[3] * 0.50)), 24, (190, 202, 214), align="center",
+        ov.draw_text(img, "Gaussian-process surrogate", px((x + 0.006, y + hh * 0.55, w - 0.012, hh * 0.40)), 25,
+                     ov.FG, bold=True, align="center", valign="middle", max_lines=1)
+        ov.draw_text(img, "learns ΔC = RANS − VLM" + (f"  ·  trained {len(tr)}×, n = {tr[0]} → {tr[-1]}" if tr else "")
+                     + "  ·  picks CFD runs only",
+                     px((x + 0.006, y + 0.006, w - 0.012, hh * 0.52)), 20, (190, 202, 214), align="center",
                      valign="middle", shadow=False)
-    if "train" in show:
-        ov.draw_text(img, "TRAINED here\nafter the RANS sweeps and after every active-learning round",
-                     px((0.035, 0.245, 0.325, 0.135)), 24, (76, 211, 155), align="right", valign="middle", shadow=False)
-    if "al" in show:
-        ov.draw_text(img, f"USED: picks the next RANS runs\n({fx['al_rounds']} rounds × "
+    if "gp_al" in show:
+        ov.draw_text(img, f"USED: chooses the next RANS runs ({fx['al_rounds']} rounds × "
                           f"{fx['al_runs'] // max(fx['al_rounds'], 1)})",
-                     px((0.482, 0.245, 0.11, 0.215)), 23, (255, 181, 71), align="left", valign="middle", shadow=False)
-    if "use" in show:
-        ov.draw_text(img, "USED: corrects the aero tables the flights run on\nonly coefficients that pass the "
-                          "quality gate",
-                     px((0.612, 0.245, 0.36, 0.135)), 24, (255, 181, 71), align="left", valign="middle", shadow=False)
+                     px((0.49, 0.045, 0.22, 0.13)), 21, (255, 181, 71), align="left", valign="middle", shadow=False)
+    if "cal_R" in show:
+        ov.draw_text(img, "USED: every aero table the flights run on (orange arrows)  ·  "
+                          "green: fitted / refitted from RANS",
+                     px((0.72, 0.28, 0.255, 0.12)), 21, (255, 181, 71), align="left", valign="middle", shadow=False)
+    if "tagF" in show:
+        ov.draw_text(img, "RANS points directly  ·  no calibration, no surrogate between design and verdict",
+                     px((0.72, 0.43, 0.255, 0.08)), 21, (76, 211, 155), align="center", valign="middle", shadow=False)
     return np.asarray(img)
 
 
 def stage_map(f: Film, S: StudyData, compact: str | None = None):
-    """Animated study-stage map showing where the surrogate is trained (C) and used (C: active learning,
-    D: corrected aero tables) - and where it is deliberately not (A, B, F). ``compact='F'``: one recap frame."""
+    """Animated study-stage map: where RANS enters the low-fidelity model (calibration: fitted before A, refitted in
+    C, used in every aero table of A, B, R, B2, D), where the GP surrogate is trained and used (C: active learning)
+    and where neither is (F). ``compact='F'``: one recap frame."""
     fx = study_facts(S)
-    every = {"gp", "train", "al", "use", "tagsAB", "tagF"}
+    every = {"cal", "gp", "tagF", *_SM_ARROWS}
     if compact == "F":
-        n_ff = len(db.runs("flatflap"))
-        f.caption("Where we are: stage F", "the surrogate is trained in C and used in C and D  ·  the acceptance "
-                                          "verdict uses the RANS points of each design directly"
-                  + ("  ·  run 5's C/D surrogate had learnt from CFD without the elevator deflection" if n_ff else ""))
+        f.caption("Where we are: stage F", "the calibration shaped the search (A–D)  ·  the acceptance verdict uses "
+                                          "each finalist's own RANS points directly")
         f.fade_to(stage_map_frame(S, fx, {"F"}, every), 0.5, overlay=True)
         f.hold(5.0)
         return
+    cal = fx["calib"]
+    c0 = cal[0] if cal else None
+    c1 = cal[1] if len(cal) > 1 else None
     tr = fx["trained"]
+    lost = (1 - fx["nR_valid"] / fx["nR"]) * 100 if fx["nR"] else 0
     steps = [
-        (set(), set(), "Where the surrogate sits in the study",
-         "six stages, run unattended  ·  A–E by paperfold.study, F by scripts/rans_acceptance.py", 3.5),
-        ({"A", "B"}, {"tagsAB"}, "Stages A–B: the search runs on low fidelity only",
-         f"{fx['nA'] + fx['nB']:,} designs folded, analysed and flown  ·  no CFD, no surrogate", 4.0),
-        ({"C"}, {"tagsAB", "gp", "train"}, "1 · Stage C: the surrogate is trained",
-         (f"{fx['c_runs']} RANS runs of the hall of fame → first training on n = {tr[0]} runs"
-          if tr else "RANS runs of the hall of fame → first training"), 5.0),
-        ({"C"}, {"tagsAB", "gp", "train", "al"}, "2 · Still stage C: the surrogate chooses the next CFD runs",
-         "active learning: runs go where the GP is most uncertain near the best designs  ·  retrained after "
-         "every round", 5.0),
-        ({"D"}, {"tagsAB", "gp", "train", "al", "use"}, "3 · Stage D: the surrogate is used in flight",
-         "the top designs are re-flown on aero tables + ΔC  ·  a coefficient is corrected only if its "
-         "cross-validated error beats 'no correction' by 15 %", 5.5),
-        ({"F"}, every, "Stage F: the verdict does not depend on the surrogate",
+        (set(), set(), "Where RANS enters the search",
+         "seven stages, run unattended  ·  A–E by paperfold.study, F by scripts/rans_acceptance.py", 3.5),
+        ({"A", "B"}, {"cal", "cal_A", "cal_B"}, "Stages A–B: fast physics, calibrated against RANS",
+         f"{fx['nA'] + fx['nB']:,} designs folded, analysed and flown  ·  the aero tables carry a 6-coefficient RANS "
+         + (f"calibration fitted on {c0['n']} existing RANS points" if c0 else "calibration"), 5.0),
+        ({"C"}, {"cal", "cal_A", "cal_B", "cal_refit"}, "Stage C: CFD of the best designs, calibration refitted",
+         f"{fx['c_runs']} RANS runs of the top {fx['c_designs']} designs"
+         + (f"  ·  pitching moment: cross-validated error {c1['cm'][0]:.3f} vs {c1['cm'][1]:.3f} uncorrected (kept)  ·  "
+            f"lift: {c1['cl'][0]:.3f} vs {c1['cl'][1]:.3f} ({'kept' if c1['gate_cl'] else 'not better enough - dropped'})"
+            if c1 else ""), 6.0),
+        ({"C"}, {"cal", "cal_A", "cal_B", "cal_refit", "gp", "gp_train", "gp_al"},
+         "Still stage C: a Gaussian-process surrogate chooses the next CFD runs",
+         f"active learning: {fx['al_rounds']} rounds where the GP is most uncertain near the best designs  ·  "
+         f"retrained {len(tr)}×  ·  its own corrections never passed the quality gate, so it is not used in flight",
+         6.0),
+        ({"R"}, {"cal", "cal_A", "cal_B", "cal_refit", "gp", "gp_train", "gp_al", "cal_R"},
+         "Stage R: everything that ranks is re-scored with the final calibration",
+         f"{lost:.0f} % of the {fx['nR']} best designs lost their 3 % stability margin - the optimiser had parked them "
+         f"on the edge of the first calibration  ·  then a short re-optimisation", 6.5),
+        ({"D"}, every - {"tagF"}, "Stage D: re-rank with gusts",
+         f"top {fx['nD']} designs, final calibration, three gust realisations", 4.0),
+        ({"F"}, every, "Stage F: the verdict uses RANS directly",
          "each finalist gets its own RANS sweep and is flown on it  ·  only RANS-stable designs can win", 5.0),
-        (set(), every, "Surrogate: trained in C, used in C and D",
-         "A, B: low fidelity  ·  C: RANS + training + active learning  ·  D: corrected re-rank  ·  F: RANS only",
+        (set(), every, "RANS → calibration → every flight  ·  GP → where to run CFD",
+         "A, B: calibrated fast physics  ·  C: RANS, refit, active learning  ·  R, D: re-scored  ·  F: RANS only",
          4.0),
     ]
     for lit, show, t1, t2, sec in steps:
@@ -936,12 +1055,55 @@ def stage_map(f: Film, S: StudyData, compact: str | None = None):
         f.hold(sec)
 
 
+def calibration_chart(f: Film, S: StudyData):
+    """The RANS calibration: Cm error vs lift (slope = neutral-point error) and its cross-validated quality."""
+    from paperfold.surrogate import calib
+    rec = calib.load_active()
+    s = calib.samples()
+    if rec is None or not s:
+        return
+    raw = json.loads(calib._path().read_text())
+    cv = raw["cv"]
+    fig = new_fig()
+    ax = fig.add_axes([0.07, 0.11, 0.50, TOP - 0.15])
+    AR = np.array([x["AR"] for x in s]); CL = np.array([x["CL_v"] for x in s])
+    dcm = np.array([x["Cm_r"] - x["Cm_v"] for x in s])
+    sc = ax.scatter(CL, dcm, c=AR, cmap="viridis", s=34, alpha=0.85, vmin=1.0, vmax=3.5)
+    cb = fig.colorbar(sc, ax=ax, fraction=0.04, pad=0.02)
+    cb.set_label("aspect ratio", fontsize=15)
+    cl = np.linspace(min(0.0, CL.min()), CL.max(), 20)
+    for a in (1.3, 2.0, 3.0):
+        ax.plot(cl, calib.predict(rec, a, cl)[0], lw=3, color=plt.get_cmap("viridis")((a - 1.0) / 2.5))
+    ax.axhline(0, color="#56667a", lw=1.5)
+    ax.set_xlabel("lift coefficient (fast model)"); ax.set_ylabel("Cm error: RANS − fast model")
+    ax2 = fig.add_axes([0.66, 0.11, 0.30, TOP - 0.15])
+    x = np.arange(2)
+    ax2.bar(x - 0.2, [cv["Cm_none"], cv["CL_none"]], 0.38, color="#8b9bab", label="no correction")
+    ax2.bar(x + 0.2, [cv["Cm_corr"], cv["CL_corr"]], 0.38, color=_CAL, label="calibrated")
+    for i, (g, a_, b_) in enumerate([(cv["gate_Cm"], cv["Cm_none"], cv["Cm_corr"]),
+                                     (cv["gate_CL"], cv["CL_none"], cv["CL_corr"])]):
+        ax2.text(i, max(a_, b_) * 1.06, "used" if g else "not used", ha="center", fontsize=17,
+                 color="#4cd39b" if g else "#ff6b6b")
+    ax2.set_xticks(x); ax2.set_xticklabels(["Cm", "CL"], fontsize=18)
+    ax2.set_ylabel("leave-one-design-out RMS error")
+    ax2.set_ylim(0, max(cv["Cm_none"], cv["CL_none"]) * 1.3)
+    ax2.legend(facecolor="#161d25", fontsize=15, loc="upper left")
+    dsm = calib.static_margin_shift(rec, 2.0) * 100
+    f.caption(f"5 · The RANS calibration: the fast model puts the neutral point {abs(dsm):.0f} % of the chord too far "
+              f"{'forward' if dsm > 0 else 'aft'}",
+              f"slope of the Cm error vs lift = neutral-point error  ·  fitted on {raw['n']} RANS points of "
+              f"{raw['designs']} designs  ·  used only where it beats 'no correction' for designs it has not seen")
+    f.fade_to(fig_img(fig), 0.5, overlay=True)
+    f.hold(7.0)
+
+
 # ----------------------------------------------------------------------------------------------- 5 surrogate
 def ch_surrogate(f: Film, S: StudyData):
     from paperfold.surrogate.models import TARGETS
     from paperfold.surrogate.pipeline import dataset, load_model, quality_gate
-    f.chapter(5, "Multi-fidelity surrogate", "a Gaussian process learns ΔC = RANS − VLM  ·  active learning picks "
-                                             "the next CFD runs  ·  a quality gate decides if it may be used")
+    f.chapter(5, "Multi-fidelity: RANS calibration + surrogate",
+              "RANS corrects the fast model through 6 physics-structured coefficients  ·  a Gaussian process picks "
+              "the next CFD runs  ·  quality gates decide what may be used")
     stage_map(f, S)
     X, Y, info = dataset()
     allr = db.runs()
@@ -972,6 +1134,7 @@ def ch_surrogate(f: Film, S: StudyData):
               "active learning favours uncertain points near the gliding regime and around the best designs")
     f.fade_to(fig_img(fig), 0.5, overlay=True)
     f.hold(5.0)
+    calibration_chart(f, S)
     model, minfo = load_model("gp")
     if model is not None:
         cv = minfo["metrics"]["cv"]
@@ -993,12 +1156,10 @@ def ch_surrogate(f: Film, S: StudyData):
         ax.legend(facecolor="#161d25", fontsize=16, loc="upper right")
         n_open = int(np.sum(gate))
         n_ff = len(db.runs("flatflap"))
-        f.caption(f"Quality gate: {n_open} of 6 corrections pass  (n = {minfo['metrics']['n']} RANS runs"
-                  + (", retrained without the flat-elevator runs)" if n_ff else ")"),
-                  ("an honest result: the corrected VLM already sits inside the RANS scatter, so flights use "
-                   "low-fidelity aero unless the GP is clearly better") if n_open == 0 else
-                  ("open: " + ", ".join(n for n, g_ in zip(["ΔCX", "ΔCY", "ΔCZ", "ΔCl", "ΔCm", "ΔCn"], gate) if g_)
-                   + " beat 'no correction'  ·  the rest stays low-fidelity"))
+        f.caption(f"The Gaussian process: {n_open} of 6 corrections pass the quality gate  "
+                  f"(n = {minfo['metrics']['n']} RANS runs)",
+                  "20 inputs, a few hundred runs: too few for a general-purpose correction  ·  so it only chooses "
+                  "where to run CFD, and the 6-coefficient calibration does the correcting")
         f.fade_to(fig_img(fig), 0.5, overlay=True)
         f.hold(7.0)
 
@@ -1030,11 +1191,14 @@ def ch_study(f: Film, S: StudyData):
         img = fig_img(fig)
         from PIL import Image
         im = Image.fromarray(img)
-        stage = "B · evolve" if m_ and tags[m_ - 1].startswith("B") else (
-            "D · re-rank" if m_ and tags[m_ - 1] in ("D",) else "A · explore")
-        sur = "ON" if stage.startswith("D") else "off"
-        best = max((A[order[i]]["score"] for i in range(m_)), default=0)
-        ov.draw_text(im, f"{m_:,}\nvalid designs flown\n\nstage {stage}\nsurrogate: {sur}\n\nbest score so far\n"
+        tg = tags[m_ - 1] if m_ else "A"
+        stage = ("B2 · re-optimise" if tg.startswith("B2") else "B · evolve" if tg.startswith("B") else
+                 "R · re-score" if tg == "R" else "D · re-rank" if tg == "D" else "A · explore")
+        fc = S.state.get("final_calib")
+        cal_now = "final" if (m_ and fc and A[order[m_ - 1]].get("calibration") == fc) else "first"
+        best = max((A[order[i]]["score"] for i in range(m_)
+                    if cal_now == "first" or A[order[i]].get("calibration") == fc), default=0)
+        ov.draw_text(im, f"{m_:,}\nvalid evaluations\n\nstage {stage}\ncalibration: {cal_now}\n\nbest score so far\n"
                          f"{best:.2f} m",
                      (int(0.77 * W), int(0.25 * H), W - int(0.05 * W), int(0.85 * H)), 40, ov.FG, spacing=1.25)
         f.caption("6 · Every dot is a paper airplane that survived folding, structure and six flights",
@@ -1046,30 +1210,39 @@ def ch_study(f: Film, S: StudyData):
     # (b) progress per family
     fig = new_fig()
     ax = fig.add_axes([0.07, 0.11, 0.86, TOP - 0.15])
+    fc = S.state.get("final_calib")
+    r_start = min((i for i, e in enumerate(ev) if e.get("tag") == "R"), default=None)
     for fam in ("classic", "lock", "wide"):
-        b, bs = 0.0, []
-        idx = []
-        for i, e in enumerate(ev):
-            if e.get("family") == fam:
+        for phase in ("first", "final"):            # running best per calibration (scores are not comparable across)
+            b, bs, idx = 0.0, [], []
+            for i, e in enumerate(ev):
+                if e.get("family") != fam or (r_start is not None and (i >= r_start) != (phase == "final")):
+                    continue
+                if phase == "final" and e.get("calibration") not in (fc, None):
+                    continue
                 b = max(b, e.get("score", 0) if e.get("valid") else 0)
                 bs.append(b); idx.append(i)
-        ax.plot(idx, bs, lw=4, color=FAM_COL[fam], label=FAM_NAME[fam])
+            if idx:
+                ax.plot(idx, bs, lw=4, color=FAM_COL[fam], label=FAM_NAME[fam] if phase == "first" else None,
+                        alpha=0.55 if (phase == "first" and r_start is not None) else 1.0)
     a_end = max((i for i, e in enumerate(ev) if e.get("tag") == "A"), default=0)
+    b_end = r_start if r_start is not None else len(ev)
     ax.axvline(a_end, color="#8b9bab", ls="--")
     ax.text(a_end * 0.5, ax.get_ylim()[1] * 0.06, "exploration", ha="center", color="#8b9bab", fontsize=17)
-    ax.text(a_end + (len(ev) - a_end) * 0.5, ax.get_ylim()[1] * 0.06, "evolution strategy", ha="center",
+    ax.text(a_end + (b_end - a_end) * 0.5, ax.get_ylim()[1] * 0.06, "evolution strategy", ha="center",
             color="#8b9bab", fontsize=17)
-    d_start = min((i for i, e in enumerate(ev) if e.get("tag") == "D"), default=None)
-    if d_start is not None:
-        ax.axvline(d_start, color="#ffb547", lw=2.5)
-        ax.text(d_start - len(ev) * 0.01, ax.get_ylim()[1] * 0.20,
-                "C: RANS + surrogate trained\nD: surrogate-corrected re-rank  →", ha="right", va="bottom",
+    if r_start is not None:
+        ax.axvline(r_start, color="#ffb547", lw=2.5)
+        ax.text(r_start - len(ev) * 0.01, ax.get_ylim()[1] * 0.20,
+                "C: RANS, calibration refitted\nR, B2, D: re-scored with it  →", ha="right", va="bottom",
                 color="#ffb547", fontsize=16)
     ax.set_xlabel("evaluation"); ax.set_ylabel("best score so far [m]")
     ax.legend(facecolor="#161d25", fontsize=17, loc="center right")
     ch = S.champions()
-    f.caption("Best score per family as the search runs",
-              "   ·   ".join(f"{FAM_NAME[k]} {v['score']:.2f}" for k, v in ch.items()))
+    f.caption("Best score per family as the search runs" + (" - and after the calibration refit"
+                                                             if r_start is not None else ""),
+              ("faded: scores with the first calibration  ·  " if r_start is not None else "")
+              + "   ·   ".join(f"{FAM_NAME[k]} {v['score']:.2f}" for k, v in ch.items()))
     f.fade_to(fig_img(fig), 0.5, overlay=True)
     f.hold(6.0)
     # (c) hall of fame line-up
@@ -1267,9 +1440,15 @@ def ch_accept(f: Film, S: StudyData):
     fl = [_fly("classic arrow", ar_params, "#ff6b6b", launch, {}, ar_anchor),
           _fly("low-fi winner", lw["params"], "#4cd39b", launch, {}, lw_anchor),
           _fly("champion", S.winner["params"], "#ffb547", launch, {}, ch_anchor)]
-    flight_chart(f, fl, launch, "Flown on their RANS polars",
-                 "the low-fidelity winner stalls even with its elevator re-trimmed  ·  the champion glides  ·  "
-                 "every curve uses the design's own RANS sweep")
+    lw_t = (((lw.get("screen") or {}).get("anchored_trim") or {}).get("5.0"))
+    ch_sm = (S.winner.get("rans_trim") or {}).get("sm")
+    if lw_t and lw_t["sm"] < 0.03 and (lw.get("screen") or {}).get("distance", 0) > 5:
+        sub = (f"the low-fidelity winner flies well, but keeps only a {100 * lw_t['sm']:.0f} % stability margin in RANS "
+               f"(rule: 3 %)  ·  the champion: {100 * ch_sm:.0f} %  ·  every curve uses the design's own RANS sweep")
+    else:
+        sub = ("the low-fidelity winner stalls even with its elevator re-trimmed  ·  the champion glides  ·  "
+               "every curve uses the design's own RANS sweep")
+    flight_chart(f, fl, launch, "Flown on their RANS polars", sub)
     final_four(f, S)
 
 
@@ -1373,7 +1552,7 @@ def ch_results(f: Film, S: StudyData, flights=None):
     f.fade_to(template_frame(p), 0.6, overlay=True)
     f.hold(5.0)
     f.fade_to(ov.card(W, H, "paperFold", "fold kinematics · paper-shell aeroelasticity · vortex lattice · "
-                                         "OpenFOAM RANS · Gaussian-process surrogate · evolution strategy · 6-DOF flight",
+                                         "OpenFOAM RANS · RANS-calibrated VLM · Gaussian-process active learning · evolution strategy · 6-DOF flight",
                       foot="Python · PyVista · PyTorch · scikit-learn · OpenFOAM"), 0.6)
     f.hold(5.0)
 

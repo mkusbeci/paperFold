@@ -1,4 +1,69 @@
-# Study results – the ultimate paper airplane (run 5, 2026-11-28)
+# Study results – the ultimate paper airplane (run 6, 2026-11-28/29)
+
+5,762 evaluations (1,556 valid: foldable, no torn creases, aeroelastically sound, statically stable with ≥ 3 %
+margin, all flights valid) over three families, score v2 = 0.45 mean + 0.25 worst + 0.30 gust distance. Every
+aero table carries the RANS calibration of the VLM (`surrogate/calib.py`); the stall onset was recalibrated
+against RANS, and the Nakamura lock is physically foldable. Study: `data/study_run6` (stages A–E plus R/B2,
+10.5 h), RANS acceptance (stage F): `data/study_run6/report/acceptance.md`. Full PDF report:
+`<promo>/final/paperFold_study_report.pdf`.
+
+## Low-fidelity ceilings (final calibration, stages R/B2/D)
+
+| family | evaluated | valid | best score |
+|---|---|---|---|
+| classic (arrow-type) | 2,180 | 695 | 13.35 |
+| Nakamura lock | 2,192 | 667 | 12.27 |
+| wide glider | 1,390 | 194 | 7.34 |
+
+**Calibration drift.** Stages A/B ran with the start-of-study calibration (7f01b349: 29 designs, Cm LOO RMSE
+0.0121 vs 0.0222, CL gate passed). The refit after the study's own RANS runs (9f5dc5dc: 45 designs, 216 points;
+Cm 0.0143 vs 0.0190 → used, CL 0.0639 vs 0.0693 → closed) moved the neutral point by ~3 % of the chord at every
+AR. 303 of the 490 best designs then failed the rules (300 on stability): the ES had parked them on the old 3 %
+margin. Stages R (re-score the 200 best per family) and B2 (short ES) fixed the ranking. All rankings, the report
+and the acceptance only count evaluations with `state['final_calib']`.
+
+## RANS acceptance (stage F)
+
+18 candidates (6 per family) got RANS α-sweeps and were flown on RANS-anchored tables with an elevator re-trim;
+the best four re-trims with ≥ 3 % margin were rebuilt with the real elevator angle, swept again and flown with no
+shift.
+
+| design | family | elevator | RANS trim / margin | score | mean | worst | gusts | accepted |
+|---|---|---|---|---|---|---|---|---|
+| **458** (from 447) | Nakamura lock | 6.3° → 4.3° | 9.0° / 4.3 % | **13.87** | 14.7 m | 10.4 m | 15.6 m | yes |
+| 459 (from 448) | Nakamura lock | 10.5° → 7.8° | 12.0° / 3.0 % | 12.93 | 13.2 m | 9.7 m | 15.3 m | yes |
+| 460 (from 449) | Nakamura lock | 10.7° → 7.4° | 9.6° / 3.6 % | 12.89 | 13.1 m | 10.2 m | 14.9 m | yes |
+| 461 (from 442) | classic | 9.0° → −0.6° | none | 12.58 | 13.7 m | 12.6 m | 11.0 m | no |
+| arrow (design 4) | classic preset | 5° | 4.9° / 16 % | 8.96 | 9.1 m | 5.4 m | 11.8 m | – |
+
+**Champion: design 458, Nakamura lock on a portrait sheet.** Lock angle 30°, lock fraction 0.17, lock gap 18 mm,
+keel 8/10 mm, dihedral −3°, winglets 16 mm at 60°, and elevator slits 38 × 13 mm at 4.3°. Throws 16.3 / 10.4 /
+17.4 m, +62 % mean distance against the arrow, both flown on their own RANS sweeps. The paper stacks up to 8 layers
+at the nose, which moves the CoM 22 mm forward of a one-layer airplane of the same outline.
+
+The low-fidelity winner, classic 441 (13.35), flies 13.9 m on its RANS polar, but its RANS margin is 2 %, so it
+fails the rule. The RANS Cm about the CG (5 m/s, 0–16°) is different for each family:
+* **Lock**: Cm falls from 0° to 12° in all 6 designs and is nearly flat above, so they are stable over the glide range. They
+  only needed slightly less up-elevator (Cm shift −0.008 … −0.012).
+* **Classic**: Cm falls up to 8° and then pitches up above 8–12° in 5 of 6 designs, which leaves small margins at
+  the trim.
+* **Wide (AR ≈ 3)**: Cm *rises* from 0° in all 6 designs, so they are statically unstable in RANS, although the
+  calibrated VLM gives them a 4–5 % margin. On the RANS polar they fly 1.2–2.9 m. The AR-linear calibration does
+  not capture the straight AR-3 wing.
+
+## Lessons
+
+* Calibrate with structure, not capacity: 6 physics-based coefficients passed the quality gate where a 20-input GP
+  never did, and they are interpretable (VLM neutral point ~3 % c too far forward).
+* When a model changes mid-study, re-score everything that ranks; never rank scores of two model versions together.
+* The low-fidelity margin is still within the model error after calibration, so RANS acceptance remains necessary.
+* Human review found the unfoldable lock (paper through paper at the lock fold) and the neutral-point bias (the
+  question "why is every CoM behind the centre of lift?").
+
+---
+
+# Run 5 (2026-11-28, superseded: its lock champions were not foldable as described)
+
 
 5,176 evaluations (1,611 valid: foldable, aeroelastically sound, statically stable with ≥ 3 % margin, all flights
 valid) over three families, score v2 = 0.45 mean + 0.25 worst + 0.30 gust distance. Study: `data/study_run5`

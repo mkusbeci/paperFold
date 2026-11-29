@@ -270,6 +270,14 @@ class FoldScene:
             base += len(used)
         F = np.vstack(tris)
         self.F = F
+        # crease strips: at every hinge (crease link between two facets) a thin strip of paper joins the two facets'
+        # edges as drawn, so the exaggerated layer spacing never shows as a gap at a fold (paper bends round it)
+        self.hinges = []
+        for L in getattr(plane, "links", []) or []:
+            c = np.asarray(L.shared.coords)
+            if len(c) >= 2 and np.linalg.norm(c[-1] - c[0]) > 1e-4:
+                self.hinges.append((L.left, L.right, c[0].copy(), c[-1].copy()))
+        self.hinge_gap = 0.0
         pts = np.zeros((base, 3))
         self.poly = pv.PolyData(pts, np.c_[np.full(len(F), 3), F].ravel())
         # facet outlines (boundary edges of each facet patch)
@@ -289,6 +297,16 @@ class FoldScene:
             pass
         self.actor = actor
         self.edges = None
+        self.strip = None
+        if self.hinges:
+            nh = len(self.hinges)
+            faces = np.hstack([[3, 4 * k, 4 * k + 1, 4 * k + 2, 3, 4 * k, 4 * k + 2, 4 * k + 3] for k in range(nh)])
+            self.strip = pv.PolyData(np.zeros((4 * nh, 3)), faces)
+            sa = pl.add_mesh(self.strip, color=FRONT, ambient=0.18, diffuse=0.85, specular=0.12, smooth_shading=False)
+            try:
+                sa.backface_prop = pv.Property(color=BACK, ambient=0.18, diffuse=0.85, specular=0.1)
+            except Exception:
+                pass
         key = pv.Light(position=(-0.6, -0.9, 0.55), focal_point=(0.105, 0.15, 0.0), color="white", intensity=0.95,
                        light_type="scene light")
         key.positional = False
@@ -317,6 +335,7 @@ class FoldScene:
         outward normal (sign from the final flipped state); ``zworld``: added to world z after the transform."""
         pts = self.poly.points
         k = 0
+        eff = {}
         for fi, h in self.loc:
             M = T.get(fi)
             n = len(h)
@@ -333,12 +352,29 @@ class FoldScene:
                 else:
                     hh = h if local_offsets else np.c_[h[:, :2], np.zeros(len(h)), h[:, 3]]
                 pts[k:k + n] = (hh @ M.T)[:, :3]
+                add = np.zeros(3)
                 if zworld is not None:
-                    pts[k:k + n, 2] += zworld[fi]
+                    add[2] += zworld[fi]
                 if shift is not None:
-                    pts[k:k + n] += shift[fi]
+                    add += shift[fi]
+                pts[k:k + n] += add
+                eff[fi] = (M, float(hh[0, 2]), add)
             k += n
         self.poly.points = pts
+        if self.strip is not None:
+            sp = np.full((4 * len(self.hinges), 3), np.nan)
+            gap = 0.0
+            for j, (fl, fr, a, b) in enumerate(self.hinges):
+                if fl not in eff or fr not in eff:
+                    continue
+                q = []
+                for fi in (fl, fr):
+                    M, dz, add = eff[fi]
+                    q.append([(M @ np.array([a[0], a[1], dz, 1.0]))[:3] + add, (M @ np.array([b[0], b[1], dz, 1.0]))[:3] + add])
+                sp[4 * j:4 * j + 4] = [q[0][0], q[0][1], q[1][1], q[1][0]]
+                gap = max(gap, float(np.linalg.norm(q[0][0] - q[1][0])), float(np.linalg.norm(q[0][1] - q[1][1])))
+            self.strip.points = sp
+            self.hinge_gap = gap
         # outlines: feature/boundary edges of the triangulated per-facet patches
         if self.edges is not None:
             self.pl.remove_actor(self.edges)
@@ -381,8 +417,14 @@ def fold_frames(params, fps=30, sec_per_fold=1.8, turntable_sec=6.0, window=(192
                 i = min(int(p), n_f - 1)
                 txt = f"step {i + 1}/{n_f}:  {steps[i].name}  ({steps[i].fold_type} fold)"
             else:
-                f = min(1.0, p - n_f)
-                ang = {s: 180 + (eng.steps[s].angle - 180) * f for s in fsteps}
+                f0 = min(1.0, p - n_f)
+                # offsets settle to the small 3D-shape offsets first (first 30 %), the creases turn afterwards:
+                # turning while the flat-stack offsets (several mm) are still applied pulled hinged parts apart
+                u = float(np.clip(f0 / 0.3, 0.0, 1.0))
+                f = u * u * (3 - 2 * u)                                   # offset blend
+                g_ = float(np.clip((f0 - 0.25) / 0.75, 0.0, 1.0))
+                g = g_ * g_ * (3 - 2 * g_)                                # crease angles
+                ang = {s: 180 + (eng.steps[s].angle - 180) * g for s in fsteps}
                 pose = solve_pose(eng, plane.design.root_pt, links=plane.links, angles=ang, progress=n_f)
                 txt = "shape it: open the wings, set dihedral and elevators"
             if p <= n_f:        # each layer wraps round its own hinge height (see fold_offsets)

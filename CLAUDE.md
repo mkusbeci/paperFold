@@ -144,6 +144,41 @@ check `data/logs/train_loop_3.log` and the Train page.
   re-swept. Impact on run 5's low-fi scores small (top-30 lock mean -0.07, classic -0.03; family bests unchanged),
   former champion 315 bit-identical; new champion 318 (from 299, torn before - 0.5 % ahead of 315). Lesson: test
   physical invariants of the geometry, not only plausibility.
+* **Run 6 (2026-11-28 evening): physically foldable lock, RANS-calibrated low fidelity.**
+  - Lock fold: the crease runs at/below the lowest corner-flap point lying on the nose triangle (real Nakamura: the
+    tip *showing below* the flap points folds up over them). The old `lock_frac` crease could lie 10-20 mm above
+    the flap points -> the tip passed through them (author's video review). < 4 mm of tip -> engine warning ->
+    invalid ("lock tip too small"). Run 5's champions 318/315 are such designs (not foldable as described).
+  - `surrogate/calib.py`: 6-parameter, aspect-ratio-structured calibration of the elastic VLM against RANS
+    (dCm = a0 + a1 AR + (b0 + b1 AR) CL, dCL = (k0 + k1 AR) CL), leave-one-design-out CV: Cm RMSE 0.022 -> 0.012,
+    CL 0.055 -> 0.036 (gate passed, unlike the 20-input GP). Physics: the VLM puts the neutral point 5-8 % of
+    c_ref too far forward on low-AR swept planforms (lock, dart) and about right at AR ~3; the elastic deformation
+    costs ~4 % margin in BOTH RANS and VLM (rigid-vs-elastic RANS check, designs 4 and 317) - it is real.
+    `build_table(..., calib="active")` applies it before the stall blend; `data/models/calib.json`; the study
+    refits it at start and after every RANS round (stage C) and re-ranks with it (stage D). The GP is kept for
+    active learning only (its target was RANS - uncalibrated VLM: stacking both would double count).
+  - Stall onset (`stall_alpha`, logistic width 2.5): RANS lift is linear to 16 deg for every AR (AR ~3 only a
+    constant ~15 % slope loss); the old onset gave 50-60 % flat-plate weight at 16 deg and fake stability.
+  - Presets retuned on the calibrated tables (`scripts/tune_presets_calibrated.py`): arrow 12 deg, dart_elevator
+    8, winglet_dart 10, glider 6 (now stably trimmed), nakamura 2 (+2.4 % margin); wide_glider has no stable trim.
+  - Fold animation: in the shaping phase the layer offsets settle before the creases turn (turning with flat-stack
+    offsets pulled the elevator off the wing - "detached flap"); every hinge gets a crease strip joining the two
+    facets' drawn edges (`FoldScene.hinges`).
+  - `rans_points` / `find_design` only use elastic (aeroelastic=1) runs; rigid RANS runs exist for designs 4, 317.
+  - **Calibration drift (found at the end of run 6):** stages A/B scored with calibration 7f01b349; the refit after
+    the hall-of-fame RANS (9f5dc5dc: Cm gate passed, CL gate closed) made 19 of the top 24 statically unstable -
+    the ES had parked them on the 3 % margin of the old calibration. Stage D rejected them, but report and
+    acceptance still ranked stale stage-B scores. Fix: stages **R** (re-score the best 200 per family with the final
+    calibration, `state['final_calib']`) and **B2** (short ES under it) between C and D; `Study.best()` and
+    `rans_acceptance.candidates` only count evaluations with the final calibration. Lesson: when a model changes
+    mid-study, every score that ranks anything must be recomputed with it. The calibration only uses V = 5 m/s,
+    beta = 0 RANS sweeps, so the active-learning runs (random V/alpha/beta) do not change it.
+  - **Run 6 result (stage F, 2026-11-29):** champion 458 (lock, from 447, elevator 6.3 -> 4.3 deg), RANS trim 9 deg /
+    4.3 %, score 13.87, mean 14.7 m vs the arrow on its RANS sweep 9.1 m (score 8.96; `report/arrow_rans.json`), +62 %.
+    The low-fi winner, classic 441 (13.35), has a 2 % RANS margin and is rejected. RANS Cm about the CG per family:
+    lock falls from 0 to 12 deg (stable); classic pitches up above 8-12 deg; wide *rises* from 0 deg (unstable in RANS, although
+    the calibrated VLM gives 4-5 %). The AR-linear calibration misses straight AR-3 wings (open; a family term or AR^2
+    term would need more wide RANS data). `study_pdf.cm_story` summarises this from acceptance.json.
 * **Final soundtrack (chosen by the author, 2026-11-28):** `01_full_workflow_v2_B` → `05_short_clips_and_reels_B` →
   `02_ultimate_study_A`, `--switch-chapters 4,8 --xfade 4` (tracks in `<promo>/soundtracks/`), output
   `<promo>/final/paperfold_final_music.mp4`.

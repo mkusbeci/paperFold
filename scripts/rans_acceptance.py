@@ -48,7 +48,9 @@ def norm_vec(p):
 
 def candidates(study_dir: Path, per_family: int, min_dist: float):
     ev = [json.loads(x) for x in (study_dir / "evals.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
-    ev = [e for e in ev if e.get("valid") and e.get("tag") != "D"]
+    st = json.loads((study_dir / "state.json").read_text()) if (study_dir / "state.json").exists() else {}
+    fc = st.get("final_calib")     # only scores computed with the study's final calibration (stage R onwards)
+    ev = [e for e in ev if e.get("valid") and e.get("tag") != "D" and (fc is None or e.get("calibration") == fc)]
     ev.sort(key=lambda e: -e["score"])
     out = []
     for fam in ("classic", "lock", "wide"):
@@ -76,7 +78,7 @@ def find_design(params):
         dp = full_params(dp)          # preset designs are stored without family / default parameters
         if all((abs(float(dp.get(k, 1e9)) - v) < 1e-9) if isinstance(v, float) else dp.get(k, v) == v
                for k, v in params.items() if k != "family"):
-            n = db.q("select count(*) n from cfd_runs where design_id=? and V=5.0 and beta=0 and status in "
+            n = db.q("select count(*) n from cfd_runs where design_id=? and V=5.0 and beta=0 and aeroelastic=1 and status in "
                      "('done','queued','running')", (d["id"],), one=True)["n"]
             if n >= 4:
                 return d["id"]

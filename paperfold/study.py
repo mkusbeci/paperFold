@@ -161,13 +161,9 @@ def evaluate(params: dict, use_surrogate: bool = False, gusts: bool | None = Non
                     return res
             res["static_margin"] = float(min(t["sm"] for t in stab.values()))
             res["trim_alpha_5"] = stab[5.0]["alpha"]
-        if use_surrogate:
-            from .surrogate.pipeline import correction_grid, load_model
-            model, _ = load_model("gp")
-            if model is not None and float(np.sum(model.gate)) > 0:
-                dC, _ = correction_grid(model, params, tab.alpha, tab.beta, tab.V)
-                tab.add_correction(dC)
-                res["corrected"] = model.gate.tolist()
+        # multi-fidelity correction: the RANS calibration is built into the table (build_table, surrogate.calib);
+        # use_surrogate only records which calibration was active (stage D re-ranks after its refit in stage C)
+        res["calibration"] = tab.meta.get("calib")
         sim = FlightSim(tab)
         dists, times, landed = [], [], True
         for th in THROWS:
@@ -246,9 +242,14 @@ class Study:
             self.record([r], tag)
         return out
 
-    def best(self, n=10, family=None, tag_prefix=None):
+    def best(self, n=10, family=None, tag_prefix=None, calib="final"):
+        """Best valid evaluations. Once stage C has fixed the final calibration (state['final_calib']), only scores
+        computed with it count by default (run 6: the refit after the hall-of-fame RANS made 19 of the top 24
+        stage-B designs statically unstable - the optimiser had parked them on the 3 % margin of the old one)."""
+        want = self.state.get("final_calib") if calib == "final" else calib
         ev = [e for e in self.evals if e.get("valid") and (family is None or e.get("family") == family)
-              and (tag_prefix is None or e.get("tag", "").startswith(tag_prefix))]
+              and (tag_prefix is None or e.get("tag", "").startswith(tag_prefix))
+              and (want is None or e.get("calibration") == want)]
         ev.sort(key=lambda e: -e["score"])
         # de-duplicate (identical params)
         seen, out = set(), []
@@ -374,6 +375,7 @@ class Study:
                      progress=lambda f, m: log(f"stage C RANS {f * 100:.0f}% {m}"))
         r = pl.train("gp")
         log("stage C: surrogate retrained n=%d R2 %s" % (r["metrics"]["n"], {k: round(v["r2"] or -9, 2) for k, v in r["metrics"]["cv"].items()}))
+        self._refit_calibration("hall-of-fame RANS")
         for rd in range(al_rounds):
             if self.time_left() < 2.5 * 3600:
                 break
@@ -385,12 +387,85 @@ class Study:
             log("stage C: blind validation rmse %s ; retrained n=%d R2 %s" % (
                 {k: round(v, 4) for k, v in (val.get("rmse") or {}).items()}, r["metrics"]["n"],
                 {k: round(v["r2"] or -9, 2) for k, v in r["metrics"]["cv"].items()}))
+            self._refit_calibration(f"active-learning round {rd + 1}")
+        self.state["stage"] = "R"
+        self.save()
+
+    def _final_calib(self):
+        from .surrogate import calib
+        rec = calib.load_active()
+        return rec["version"] if rec else None
+
+    def stage_R(self, per_family=200):
+        """Re-score the best designs of every family with the final calibration (scores of stages A/B used the
+        calibration active at the time; designs optimised against it sit on its stability boundary)."""
+        self.state["final_calib"] = self._final_calib()
+        self.save()
+        done = {json.dumps(e["params"], sort_keys=True) for e in self.evals if e.get("tag") == "R"}
+        todo = []
+        for fam in ("classic", "lock", "wide"):
+            todo += [e["params"] for e in self.best(per_family, family=fam, calib=None)
+                     if json.dumps(e["params"], sort_keys=True) not in done]
+        log(f"stage R: re-scoring {len(todo)} designs with the final calibration {self.state['final_calib']}")
+        for i in range(0, len(todo), 40):
+            self.run_batch(todo[i:i + 40], "R")
+            ev = [e for e in self.evals if e.get("tag") == "R"]
+            b = self.best(1)
+            log(f"stage R: {len(ev)} re-scored, {sum(1 for e in ev if e.get('valid'))} still valid"
+                + (f", best {b[0]['score']:.2f} ({b[0]['family']})" if b else ""))
+        for fam in ("classic", "lock", "wide"):
+            ev = [e for e in self.evals if e.get("tag") == "R" and e.get("family") == fam]
+            log(f"stage R: {fam}: {sum(1 for e in ev if e.get('valid'))}/{len(ev)} still valid")
+        self.state["stage"] = "B2"
+        self.save()
+
+    def stage_B2(self, starts_per_family=2, iters=12, lam=6):
+        """Short re-optimisation under the final calibration from the best re-scored designs of each family."""
+        rng = np.random.default_rng(11)
+        for fam in ("classic", "lock", "wide"):
+            sp = space(fam)
+            keys = [k for k in sp if k not in ("landscape",)]
+            for si, seed in enumerate(self.best(starts_per_family, family=fam)):
+                tag = f"B2_{fam}_{si}"
+                if self.state.get(tag) == "done":
+                    continue
+                x, fx = dict(seed["params"]), seed["score"]
+                sigma = 0.08
+                for it in range(iters):
+                    cands = []
+                    for _ in range(lam):
+                        c = dict(x)
+                        for k in keys:
+                            lo, hi = sp[k][0], sp[k][1]
+                            c[k] = x.get(k, sp[k][2]) + rng.normal() * sigma * (hi - lo)
+                        cands.append(clip(fam, c))
+                    res = self.run_batch(cands, tag)
+                    best = max(res, key=lambda r: r["score"])
+                    if best["score"] > fx:
+                        x, fx = dict(best["params"]), best["score"]
+                        sigma = min(0.2, sigma * 1.5)
+                    else:
+                        sigma = max(0.02, sigma * 0.8)
+                    log(f"stage B2 {tag} it {it}: best {fx:.2f}, sigma {sigma:.3f}")
+                self.state[tag] = "done"
+                self.save()
         self.state["stage"] = "D"
         self.save()
 
+    def _refit_calibration(self, why: str):
+        from .surrogate import calib
+        rec = calib.refit()
+        if rec:
+            cv = rec["cv"]
+            log(f"calibration refit ({why}): {rec['designs']} designs, n={rec['n']}, LOO-design RMSE Cm "
+                f"{cv['Cm_corr']:.4f} vs {cv['Cm_none']:.4f} (gate {cv['gate_Cm']}), CL {cv['CL_corr']:.4f} vs "
+                f"{cv['CL_none']:.4f} (gate {cv['gate_CL']}), version {rec['version']}")
+            self.state.setdefault("calibrations", []).append({"why": why, "version": rec["version"], "cv": cv})
+            self.save()
+
     def stage_D(self, n=24):
         top = self.best(n)
-        log(f"stage D: re-evaluating {len(top)} designs with surrogate correction + gust robustness")
+        log(f"stage D: re-evaluating {len(top)} designs with the refitted RANS calibration + gust robustness")
         self.run_batch([e["params"] for e in top], "D", use_surrogate=True, gusts=True)
         self.state["stage"] = "E"
         self.save()
@@ -406,7 +481,10 @@ class Study:
     def run(self):
         log(f"study start/resume at stage {self.state['stage']}, {len(self.evals)} evaluations on record, "
             f"{self.time_left() / 3600:.1f} h budget")
-        stages = {"A": self.stage_A, "B": self.stage_B, "C": self.stage_C, "D": self.stage_D, "E": self.stage_E}
+        if self.state["stage"] == "A" and not self.evals:
+            self._refit_calibration("study start (existing RANS)")
+        stages = {"A": self.stage_A, "B": self.stage_B, "C": self.stage_C, "R": self.stage_R, "B2": self.stage_B2,
+                  "D": self.stage_D, "E": self.stage_E}
         while self.state["stage"] in stages:
             st = self.state["stage"]
             t0 = time.time()

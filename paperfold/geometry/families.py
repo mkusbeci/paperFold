@@ -18,6 +18,7 @@ import math
 
 import numpy as np
 from shapely.geometry import box
+from shapely.ops import unary_union
 
 from .fold import A4_H, A4_W, FoldEngine
 
@@ -73,7 +74,7 @@ def family_defaults(family: str) -> dict:
 
 FAMILY_PRESETS = {
     "nakamura": dict(family="lock", lock_drop=0.0, lock_angle=40.0, lock_gap=0.008, lock_frac=0.28,
-                     keel_nose=0.015, keel_tail=0.022, dihedral=4.0, elevator=3.0),
+                     keel_nose=0.015, keel_tail=0.022, dihedral=4.0, elevator=2.0),
     "wide_glider": dict(family="wide", landscape=1.0, strip=0.022, n_strips=2, chamfer=0.02,
                         keel_nose=0.015, keel_tail=0.02, dihedral=5.0, winglet=0.012, elevator=3.0),
 }
@@ -152,11 +153,22 @@ def build_lock(P: dict, name: str = "lock"):
         e.fold(a - d * 0.3, a + d * 0.6, moving_point=(c + sgn * (c - 1e-3), y2 - 1e-3), kind="valley", role="nose",
                name=f"{side.title()} corner to centre again", description="Fold the new corner towards the centre over the triangle.")
     y4 = tip_y + P["lock_frac"] * (y2 - tip_y)
+    # The lock tip is the part of the triangle showing BELOW the points of the corner flaps; its crease runs at (or
+    # below) the lowest flap point lying on the triangle. With the crease higher up, the flap points would cover the
+    # tip and it could only be folded by tucking flexible paper (a rigid tip passes through the flap points).
+    tri_poly = unary_union([f.folded_poly().buffer(1e-7) for f in e.facets if f.layer in tri_layers])
+    flap_poly = unary_union([f.folded_poly().buffer(1e-7) for f in e.facets if f.layer > max(tri_layers)])
+    over = flap_poly.intersection(tri_poly.buffer(-2e-4))
+    if not over.is_empty and over.area > 1e-8:
+        y4 = min(y4, over.bounds[1] - 5e-4)
+    if y4 - tip_y < 4e-3:
+        e.warnings.append(f"lock tip too small ({(y4 - tip_y) * 1e3:.1f} mm below the flap points)")
+        y4 = tip_y + 4e-3
     # facets of the nose triangle still lying in its own layers (selecting by sheet position alone also took the
     # triangle parts already folded into the corner flaps and tore them off along the nose crease)
     tri = lambda f: f.rep_point()[1] > y2 - 1e-6 and f.layer in tri_layers
     e.fold((-0.1, y4), (W + 0.1, y4), moving_point=(c, tip_y + 1e-3), kind="valley", select=tri, role="nose",
-           name="Lock fold", description="Fold the small triangle tip up over the flaps to lock them.")
+           name="Lock fold", description="Fold the small triangle tip up over the flap points to lock them.")
     return finish(e, P, W, H, name, "lock")
 
 

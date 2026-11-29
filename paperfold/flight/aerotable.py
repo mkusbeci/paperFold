@@ -33,8 +33,11 @@ def body_coeffs(res, qS: float, b: float, c: float) -> np.ndarray:
 
 
 def stall_alpha(AR: float) -> float:
-    """Stall / vortex-breakdown angle estimate (deg): slender deltas ~32, wide wings ~14."""
-    return float(np.interp(AR, [0.6, 1.2, 2.0, 3.5], [34.0, 30.0, 20.0, 14.0]))
+    """Stall / vortex-breakdown angle estimate (deg). Run-5 RANS (alpha 0-16 deg, 29 designs, AR 1.2-3.4): lift
+    still linear at 16 deg for every aspect ratio (AR ~3: a constant ~15 % slope loss, not stall) - the former
+    onset (14 deg at AR 3.5 with a 4-deg logistic width: 50-60 % flat-plate weight at 16 deg) created fake pitch
+    stability through the flat plate's moment."""
+    return float(np.interp(AR, [0.6, 1.2, 2.0, 3.5], [34.0, 30.0, 25.0, 22.0]))
 
 
 @dataclass
@@ -154,10 +157,11 @@ class AeroTable:
 
 
 def build_table(plane, alphas=None, betas=None, speeds=None, aeroelastic: bool = True, n_modes: int = 12,
-                progress=None) -> tuple[AeroTable, object]:
-    """Low-fidelity aero database (rigid VLM + modal static aeroelasticity + stall blend).
+                progress=None, calib="active") -> tuple[AeroTable, object]:
+    """Low-fidelity aero database (rigid VLM + modal static aeroelasticity + RANS calibration + stall blend).
 
-    Returns (table, modal_model or None)."""
+    ``calib``: "active" (the stored, cross-validated calibration of ``surrogate.calib``), a coefficient dict, or
+    None (pure VLM). Returns (table, modal_model or None)."""
     from ..aero.aeroelastic import AeroelasticModel, ModalAeroelastic
     alphas = np.arange(-30.0, 50.01, 2.5) if alphas is None else np.asarray(alphas, float)
     betas = np.array([-15.0, -7.5, 0.0, 7.5, 15.0]) if betas is None else np.asarray(betas, float)
@@ -196,6 +200,13 @@ def build_table(plane, alphas=None, betas=None, speeds=None, aeroelastic: bool =
                 k += 1
                 if progress:
                     progress(k / total)
+    # RANS calibration of the attached-flow coefficients (aspect-ratio dependent neutral point and lift slope)
+    if calib == "active":
+        from ..surrogate.calib import load_active
+        calib = load_active()
+    if calib:
+        from ..surrogate.calib import apply as apply_calib
+        C = apply_calib(C, alphas, AR, calib)
     # post-stall blend towards flat-plate normal-force behaviour
     lat = vlm.lat
     wz = lat.area * np.abs(lat.n[:, 2])
@@ -228,14 +239,15 @@ def build_table(plane, alphas=None, betas=None, speeds=None, aeroelastic: bool =
     if keel_area > 0:
         hk = keel_area / max(vlm.length, 1e-3)
         am[1] = RHO * np.pi / 4 * hk * hk * vlm.length
-    meta = {"source": "vlm" + ("+modal_aeroelastic" if modal else ""), "alpha_stall": a_st, "AR": AR,
+    meta = {"source": "vlm" + ("+modal_aeroelastic" if modal else "") + ("+calib" if calib else ""),
+            "calib": (calib or {}).get("version"), "alpha_stall": a_st, "AR": AR,
             "x_c": x_c, "x_cg": float(plane.cg[0]),
             "design": getattr(plane.design, "name", ""), "params": dict(plane.design.params)}
     tab = AeroTable(alphas, betas, speeds, C, Cp, Cq, Cr, eta, S, b, c, plane.mass, plane.cg, I_b, am, meta)
     return tab, modal
 
 
-def _stall_weight(a, a_st, width=4.0):
+def _stall_weight(a, a_st, width=2.5):
     return 1.0 / (1.0 + np.exp(-(abs(a) - a_st) / width))
 
 

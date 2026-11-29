@@ -194,8 +194,8 @@ def test_fold_animation_no_paper_through_paper():
     from paperfold.viz.foldrender import fold_penetrations
     assert sum(fold_penetrations(dict(default_params(), **PRESETS["arrow"]), n=11).values()) == 0
     ev = fold_penetrations(dict(default_params(), **FAMILY_PRESETS["nakamura"]), n=11)
-    # the lock tip has to tuck over the flap points (real paper bends there); everything else must be clean
-    assert sum(v for k, v in ev.items() if k != "Lock fold") == 0, ev
+    # the lock crease runs at the flap points, so the tip folds over them without passing through any layer
+    assert sum(ev.values()) == 0, ev
 
 
 def test_no_torn_creases_in_3d_shape():
@@ -210,3 +210,21 @@ def test_no_torn_creases_in_3d_shape():
         for L in plane.links:
             rel = np.linalg.inv(plane.engine.facets[L.right].M) @ plane.engine.facets[L.left].M
             assert np.allclose(rel, np.eye(3), atol=1e-6) if L.flat_open else np.allclose(rel, _reflection(L.a, L.b), atol=1e-6)
+
+
+def test_rans_calibration_shifts_neutral_point():
+    """calib.apply: dCm = a0 + a1 AR + (b0 + b1 AR) CL moves the neutral point by -(b0 + b1 AR) of c_ref."""
+    from paperfold.surrogate import calib
+    alphas = np.arange(-4.0, 12.01, 2.0)
+    C = np.zeros((6, len(alphas), 1, 1))
+    a = np.radians(alphas)
+    CL = 2.0 * a                                     # lift slope 2/rad, Cm = -0.05 CL (5 % margin)
+    C[2, :, 0, 0] = -CL * np.cos(a)
+    C[0, :, 0, 0] = CL * np.sin(a)
+    C[4, :, 0, 0] = -0.05 * CL
+    coef = {"Cm": [0.0, 0.0, -0.04, 0.0], "CL": [0.1, 0.0]}
+    out = calib.apply(C, alphas, 1.6, coef)
+    CL2 = out[0, :, 0, 0] * np.sin(a) - out[2, :, 0, 0] * np.cos(a)
+    sm = -np.polyfit(CL2, out[4, :, 0, 0], 1)[0]
+    assert CL2 == pytest.approx(1.1 * CL, abs=1e-9)                # lift-slope factor 1 + k0
+    assert sm == pytest.approx((0.05 + 0.04) / 1.1, rel=1e-6)     # margin grows by the calibrated shift

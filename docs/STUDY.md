@@ -37,6 +37,10 @@ an elastic-VLM aero table (α −30…50°, all-quadrant flat-plate model outsid
   mean of the 6.5 m/s throw in three gust realisations (σ = 0.4 m/s, L = 3 m). Run 4 showed that designs which win
   calm-air distance by climbing steeply and diving lose 50–65 % of it in gusts; v2 makes robustness part of the search.
 
+**Run 6 low-fidelity model:** elastic VLM + RANS calibration (`paperfold/surrogate/calib.py`, aspect-ratio dependent
+neutral-point shift and lift slope, cross-validated leave-one-design-out, refitted after every RANS round) + a later
+stall onset. Static margins and trims in the stability rule come from the calibrated tables.
+
 0 if any calm throw tumbles, diverges, drifts > 5 m or gains energy, or if the wing diverges aeroelastically
 below 12 m/s. Stage D re-ranks with the quality-gated surrogate correction.
 
@@ -53,12 +57,14 @@ lock and 0 in 10 wide designs pass: straight wings with the CG of an unweighted 
 A explore (LHS per family + presets) → B optimise ((1+λ)-ES, 5 starts × 20 generations × λ = 6 per family)
 → C verify (RANS α-sweeps of the hall of fame, active learning around it, GP retraining; active-learning designs
 are pre-screened for aeroelastic divergence < 12 m/s — a third of run 4's AL runs were wasted on such designs)
-→ D re-rank →
+→ **R re-score** (the 200 best designs per family re-scored with the final calibration, `state['final_calib']`)
+→ **B2** (short ES under the final calibration: 2 starts per family, 12 generations, λ = 6)
+→ D re-rank (top 24 with gusts) →
 E report (charts, hall of fame, crease templates, comparative flight video)
 → **F RANS acceptance** (separate script, run after E):
 
 ```
-uv run python scripts/rans_acceptance.py --study data/study_run5      # ~2 h, resumable (acceptance.json)
+uv run python scripts/rans_acceptance.py --study data/study_run6      # ~2 h, resumable (acceptance.json)
 uv run python scripts/rans_anchor_check.py [--retrim] [--ids ...]     # any designs with a RANS alpha sweep
 ```
 
@@ -72,7 +78,17 @@ without any shift. Champion = best design with a stable trim in the RANS points 
 flights. `final_video.py` and `study_pdf.py` use the accepted champion and RANS-anchored flights when
 `<study>/report/acceptance.json` exists.
 
-**Where the surrogate is trained and used:** A and B run on low fidelity only (VLM + paper shell + 6-DOF). The GP
+**Run 6: RANS calibration everywhere.** `surrogate/calib.py` fits six coefficients
+(ΔCm = a0 + a1·AR + (b0 + b1·AR)·CL, ΔCL = (k0 + k1·AR)·CL) on all elastic RANS points at 5 m/s, β = 0, α ≤ 16°,
+each part gated by leave-one-design-out CV (≥ 15 % better than no correction). `build_table(..., calib="active")`
+applies it in every aero table, so A and B already run on RANS-calibrated aerodynamics. The study fits it at the
+start and refits it in C. **Every score that ranks anything must come from the same calibration**: after the
+run-6 refit, 303 of the 490 best designs failed the stability rule because the ES had parked them on the old
+margin. That is why R and B2 exist, and why `Study.best()` and `rans_acceptance.candidates` filter on
+`state['final_calib']`. Since run 6 the GP below only chooses active-learning runs; its target (RANS − uncalibrated
+VLM) would double count with the calibration.
+
+**Where the surrogate was trained and used (run 5):** A and B run on low fidelity only (VLM + paper shell + 6-DOF). The GP
 surrogate (ΔC = RANS − VLM) is *trained* in C, after the hall-of-fame RANS sweeps and after every active-learning
 round, and *used* twice: in C to choose the next RANS runs (active learning) and in D to correct the aero tables of
 the re-ranked designs (only coefficients that pass the quality gate). F deliberately uses each design's RANS points
