@@ -247,6 +247,31 @@ check `data/logs/train_loop_3.log` and the Train page.
   v1's factor 10. Bench-test predictions: `scripts/struct_test_prediction.py`. Modal model with 12 modes matches the
   full-K coupled static solution within ~3 % (also for v2). Diagnostics on a linear modal U must use quadratic
   energies (Green strain of a linear rotation is spurious stretching). Review videos: `struct_review_videos.py`.
+* **Coupled URANS free flight (2026-11-30, docs/URANS_FLIGHT.md):** `paperfold/cfd/urans.py` + `scripts/urans_flight.py`
+  (body-fixed mesh from the steady case at launch; far field = relative wind `uniformInletOutlet` with a time table -
+  `freestreamVelocity` cannot vary in time within a run; pressure `outletInlet`; MRF over the whole domain
+  (`cellZone all;`, paper `MRFnoSlip` - v14 requires it) with a ramped rate table; `displacementLaplacian` mesh motion;
+  quasi-static modal structure from the CFD surface pressure (`surfaces` FO, VTK per chunk); RK4 rigid body).
+  10 ms chunks = restarts of `foamRun -parallel` (~20 s each, Courant <= 10 -> dt ~2e-4 s; Co 2 gave 4e-5 s because
+  of snapping slivers). **Paper's added mass ~ its own mass: any jump in the prescribed motion at a chunk boundary is
+  an added-mass impulse (1-2 N vs 0.07 N lift) and the explicit coupling diverges within 0.1 s** - the prescribed
+  motion must be continuous (start where the last chunk's prescription ended, ramp to the predicted state) plus the
+  added-mass partitioned correction. decomposePar writes Function1 entries as sub-dictionaries and written fields turn
+  `uniform` into `nonuniform List` - edit boundary entries with `urans.replace_entry` (balanced scan), never regex.
+  Checks: MRF pitch damping Cm_q -1.90 vs VLM -1.72; mesh motion exact to 1.3 um; VTK pressure force = forces FO.
+  **The translational frame acceleration is NOT negligible** (my first assumption): without the uniform source
+  (fvModels `acceleration`, slope dU_far/dt + Omega x U_far) a far-field change only convects in from the inlet; the
+  first full flight saw alpha ~0.1 s late and diverged at t ~1 s. Added-mass matrix identified with the CFD itself
+  (`scripts/urans_added_mass.py`, jump across a pulse corner): m_ww 1.27 g, I_qq 2.6e-6 (4x the plate estimate),
+  m_wq 4.5e-5 kg m - used in the partitioned scheme.
+  **Result (591, v1, standard throw):**
+  - Longitudinally stable and plausible: climb, phugoid top at ~1 s, dive and pull-out.
+  - Turned left through 112° and landed 7.6 m from launch, against 17.8 m straight for the quasi-steady study
+    flight.
+  - The champion is directionally unstable: `scripts/rans_lateral_check.py` gives RANS Cn_beta -0.009/rad
+    (VLM -0.011) and Cl_beta -0.033 (VLM -0.077).
+  - The study's throws and tables are symmetric and the RANS acceptance anchors only CX/CZ/Cm, so lateral stability
+    was never tested - add Cn_beta > 0 / spiral criteria and disturbed throws to the acceptance.
 * **Final soundtrack (chosen by the author, 2026-11-28):** `01_full_workflow_v2_B` → `05_short_clips_and_reels_B` →
   `02_ultimate_study_A`, `--switch-chapters 4,8 --xfade 4` (tracks in `<promo>/soundtracks/`), output
   `<promo>/final/paperfold_final_music.mp4`. Run 7's video (409 s, slot slides) needs `--switch 123.6,286.5`: track 2 is
