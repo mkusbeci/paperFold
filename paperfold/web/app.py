@@ -160,8 +160,20 @@ def api_aero_field():
 @app.post("/api/flight/run")
 def api_flight_run():
     j = request.get_json(force=True)
+    anchor = None
+    if j.get("rans"):
+        rd = sv.rans_design(j.get("params") or {})
+        if rd is None:
+            return jsonify({"ok": False, "error": "this design has no RANS alpha sweep in the database (tutorial 7)"})
+        anchor = {"design_id": rd["design_id"]}
     return ok(sv.run_flight(j.get("params") or {}, j.get("launch") or {}, j.get("wind") or {},
-                            use_surrogate=bool(j.get("surrogate", True)), design_name=j.get("name", "")))
+                            use_surrogate=bool(j.get("surrogate", True)), design_name=j.get("name", ""), anchor=anchor))
+
+
+@app.post("/api/design/rans")
+def api_design_rans():
+    """Does this exact design have a RANS alpha sweep in the database? (Flight page: fly on RANS data)"""
+    return ok(sv.rans_design((request.get_json(force=True) or {}).get("params") or {}))
 
 
 @app.get("/api/flights")

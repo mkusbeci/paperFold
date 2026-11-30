@@ -83,6 +83,7 @@ td.l, th.l { text-align: left; }
 .docs pre { background: #0b1016; padding: 10px; border-radius: 6px; overflow: auto; }
 .docs code { background: #0b1016; padding: 1px 4px; border-radius: 4px; }
 .docs table td, .docs table th { text-align: left; }
+.docs table { display: block; overflow-x: auto; }
 .tabs { display: flex; gap: 4px; margin-bottom: 8px; }
 .tabs button.on { border-color: var(--accent2); color: var(--accent2); }
 pre.req { white-space: pre-wrap; font-family: inherit; color: var(--muted); font-size: 12px; margin: 0; }

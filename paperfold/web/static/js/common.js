@@ -97,7 +97,7 @@ export function chart(canvas, series, o = {}) {
   const X = x => pad.l + (x - x0) / (x1 - x0) * (W - pad.l - pad.r);
   const Y = y => H - pad.b - (y - y0) / (y1 - y0) * (H - pad.t - pad.b);
   g.strokeStyle = "#2a3644"; g.fillStyle = "#8b9bab"; g.font = "10px Segoe UI"; g.lineWidth = 1;
-  const ticks = (a, b, n) => { const st = Math.pow(10, Math.floor(Math.log10((b - a) / n))); const m = [1, 2, 5, 10].find(m => (b - a) / (st * m) <= n) * st; const r = []; for (let v = Math.ceil(a / m) * m; v <= b + 1e-12; v += m) r.push(v); return r; };
+  const ticks = (a, b, n) => { const st = Math.pow(10, Math.floor(Math.log10((b - a) / n))); const m = [1, 2, 5, 10].find(m => (b - a) / (st * m) <= n) * st; const r = []; for (let k = Math.ceil(a / m); k * m <= b + 1e-12; k++) r.push(k * m); return r; };
   for (const t of ticks(x0, x1, 6)) { g.beginPath(); g.moveTo(X(t), pad.t); g.lineTo(X(t), H - pad.b); g.stroke(); g.fillText(+t.toPrecision(4), X(t) - 8, H - pad.b + 12); }
   for (const t of ticks(y0, y1, 5)) { g.beginPath(); g.moveTo(pad.l, Y(t)); g.lineTo(W - pad.r, Y(t)); g.stroke(); g.fillText(+t.toPrecision(3), 4, Y(t) + 3); }
   if (y0 < 0 && y1 > 0) { g.strokeStyle = "#4a5a6c"; g.beginPath(); g.moveTo(pad.l, Y(0)); g.lineTo(W - pad.r, Y(0)); g.stroke(); }

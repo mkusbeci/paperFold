@@ -75,10 +75,13 @@ def family_defaults(family: str) -> dict:
 FAMILY_PRESETS = {
     "nakamura": dict(family="lock", lock_drop=0.0, lock_angle=40.0, lock_gap=0.008, lock_frac=0.28,
                      keel_nose=0.015, keel_tail=0.022, dihedral=4.0, elevator=2.0),
-    # champion of the published study (run 7, design 591): RANS-accepted, 16.2 m mean vs 9.9 m for the arrow
-    "champion": dict(family="lock", lock_drop=0.0202, lock_angle=36.7386, lock_gap=0.0097, lock_frac=0.2793,
-                     keel_nose=0.0127, keel_tail=0.0153, dihedral=-4.1805, winglet=0.0009, winglet_angle=81.0594,
-                     elevator=15.0, elevator_span=0.0175, elevator_chord=0.0248),
+    # champion of the published study (run 7, design 591): RANS-accepted, 16.2 m mean vs 9.9 m for the arrow.
+    # Exact parameters of design 591, so the GUI finds its RANS sweep in the database (polars, "fly on RANS data").
+    "champion": dict(family="lock", lock_drop=0.020188282329373454, lock_angle=36.73858138223841,
+                     lock_gap=0.00966871188370106, lock_frac=0.2792997577918923, keel_nose=0.012723912054156962,
+                     keel_tail=0.015261631898812085, dihedral=-4.180547819559813, winglet=0.000881654264862227,
+                     winglet_angle=81.05944762729462, elevator=15.0, elevator_span=0.017530545711207348,
+                     elevator_chord=0.024755461490155024, landscape=0.07149039865308561),
     "wide_glider": dict(family="wide", landscape=1.0, strip=0.022, n_strips=2, chamfer=0.02,
                         keel_nose=0.015, keel_tail=0.02, dihedral=5.0, winglet=0.012, elevator=3.0),
 }

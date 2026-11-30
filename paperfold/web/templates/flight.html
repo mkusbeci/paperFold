@@ -15,6 +15,8 @@
     <div class="param"><div class="lbl"><span>updraft</span><b><span id="v_wvert"></span> m/s</b></div><input id="wvert" type="range" min="-1" max="1.5" step="0.05" value="0"></div>
     <div class="param"><div class="lbl"><span>gusts σ</span><b><span id="v_gust"></span> m/s</b></div><input id="gust" type="range" min="0" max="2" step="0.05" value="0"></div>
     <div class="row"><label><input id="surr" type="checkbox" checked> CFD surrogate correction</label></div>
+    <div class="row"><label title="fly on this design's own RANS polar (flight.anchor): available when the database holds a RANS alpha sweep of exactly this design"><input id="rans" type="checkbox" disabled> fly on RANS data</label>
+      <span class="muted small" id="ransInfo"></span></div>
     <div class="row" style="margin-top:8px"><button class="primary" id="btnFly">✈ Fly</button><button id="btnMp4" title="render an MP4 with PyVista on the server">🎬 MP4</button></div>
     <h2 style="margin-top:12px">Statistics</h2>
     <div class="kv" id="stats"></div>

@@ -92,7 +92,12 @@ margin is printed below the plots.
 
 **Flight** – launch (speed, pitch, height, bank) and weather (wind, updraft, gusts), then *Fly*. Cameras: chase,
 side, launcher, top, wide, orbit; *rec* records the view as WebM, *MP4* renders a video server-side. The first flight
-of a design builds its aero tables (~15 s); later flights take a second.
+of a design builds its aero tables (~15 s); later flights take a second. *fly on RANS data* is enabled when the CFD
+database holds a RANS α-sweep of exactly this design (e.g. the `champion` preset = design 591): the flight then uses
+the design's own RANS polar (as in the study's acceptance) – 17.8 m for the champion on the standard throw, against
+~12.7 m on the fast model.
+
+Video walkthroughs of the GUI (tour, design & fold, analyse, fly): see the [tutorials index](tutorials/README.md).
 
 ![Flight page](img/gui_flight.png)
 

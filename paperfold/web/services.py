@@ -306,6 +306,22 @@ def get_table(params: dict, use_surrogate: bool = True, progress=None):
     return tab
 
 
+def rans_design(params: dict, V: float = 5.0) -> dict | None:
+    """The database design with exactly these parameters that has a RANS alpha sweep (elastic, beta = 0, speed V):
+    ``{"design_id", "name", "alphas"}`` or None.  Used for flights "on RANS data" (flight.anchor)."""
+    from ..flight.anchor import rans_points
+    key = pkey(full_params(params))
+    ids = [r["design_id"] for r in db.q("SELECT DISTINCT design_id FROM cfd_runs WHERE status='done' AND V=? AND beta=0 "
+                                        "AND aeroelastic=1", (V,))]
+    for did in ids:
+        d = db.get_design(did)
+        if d and pkey(full_params(d["params"])) == key:
+            pts = rans_points(did, V)
+            if len(pts) >= 3:
+                return {"design_id": did, "name": d["name"], "alphas": sorted(pts)}
+    return None
+
+
 def run_flight(params: dict, launch: dict, wind: dict, use_surrogate: bool = True, n_modes: int = 6,
                save: bool = True, design_name: str = "", anchor: dict | None = None) -> dict:
     """``anchor = {"design_id": id, "retrim_alpha": deg | None}`` flies on the design's RANS-anchored table
@@ -332,6 +348,8 @@ def run_flight(params: dict, launch: dict, wind: dict, use_surrogate: bool = Tru
     stats["sim_seconds"] = time.time() - t0
     stats["trim"] = tab.trim(5.0)
     stats["model"] = tab.meta.get("corrections", ["vlm"])[-1] if tab.meta.get("corrections") else "vlm+aeroelastic"
+    if anchor:
+        stats["model"] = f"RANS-anchored (design {int(anchor['design_id'])})"
     if save:
         did = db.add_design(design_name or "flight_design", p, notes="from flight page")
         db.add_flight(did, design_name or "flight_design", L.__dict__, Wd.__dict__,

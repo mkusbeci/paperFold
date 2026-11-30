@@ -141,7 +141,7 @@ for (const id of ["speed", "pitch", "gamma", "height", "bank", "wind", "wdir", "
 }
 function req() {
   const d = getDesign();
-  return { params: d.params, name: d.name, surrogate: $("surr").checked,
+  return { params: d.params, name: d.name, surrogate: $("surr").checked, rans: $("rans").checked,
     launch: { speed: +$("speed").value, pitch: +$("pitch").value, gamma: +$("gamma").value, height: +$("height").value, bank: +$("bank").value },
     wind: { speed: +$("wind").value, direction: +$("wdir").value, vertical: +$("wvert").value, gust_sigma: +$("gust").value, seed: 1 } };
 }
@@ -169,6 +169,11 @@ async function fly() {
   playT = 0; playing = true; camPos.set(-1.5, 2.2, 1.5);
 }
 $("btnFly").onclick = fly;
+// RANS data of this exact design in the CFD database? -> enables "fly on RANS data"
+api("/api/design/rans", { params: getDesign().params }).then(r => {
+  $("rans").disabled = !r;
+  $("ransInfo").textContent = r ? `design ${r.design_id} · ${r.alphas.length} RANS points (${r.alphas[0]}–${r.alphas.at(-1)}°)` : "no RANS sweep of this design";
+}).catch(() => {});
 
 async function stopRec() {
   const b = await rec.stop(); const btn = $("btnRec"); btn.classList.remove("on"); btn.textContent = "● rec";

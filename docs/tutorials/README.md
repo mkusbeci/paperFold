@@ -15,6 +15,10 @@ tutorial has a runnable script in [`examples/`](../../examples); outputs go to `
 
 Run times measured on a 14-core desktop (8 worker processes where the script is parallel).
 
+**GUI video walkthroughs** (screen recordings of the real GUI with captions): a tour, *design & fold*, *analyse* and
+*fly* (~2–4 min each). They are recorded by `scripts/tutorial_videos.py` (Playwright drives the GUI in headless
+Chrome; `uv pip install playwright`, GUI running on port 5000).
+
 ```
 uv run python examples/01_build_and_print.py
 ```

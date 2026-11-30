@@ -20,8 +20,10 @@ async function init() {
   sel.onchange = async () => {
     if (!sel.value) return;
     document.getElementById("dname").value = sel.value;
-    getVals = await paramForm(document.getElementById("params"), m.presets[sel.value], onParams);
-    onParams(getVals());
+    const name = sel.value;
+    getVals = await paramForm(document.getElementById("params"), m.presets[name], onParams);
+    await build(getVals());
+    sel.value = name;                 // onParams (slider edits) resets it to "custom"
   };
   getVals = await paramForm(document.getElementById("params"), params, onParams);
   await build(params);

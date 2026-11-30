@@ -215,6 +215,25 @@ check `data/logs/train_loop_3.log` and the Train page.
   preset still fails the 6.5 m/s margin (documented), `nakamura`/`glider`/`wide_glider` have no stable trim (teaching
   examples). Tutorial 7 added design 595 ("tutorial_my_dart", 2 RANS runs, batch 'tutorial') to the real DB.
   Release v1.0 (study PDF) created via the GitHub API with the git credential (no gh CLI installed).
+* **GUI tutorial videos (2026-11-30):** `scripts/tutorial_videos.py` (Playwright, `uv pip install playwright`, uses
+  the installed Chrome headless with GPU WebGL; DevTools screencast 30 fps -> ffmpeg). Injected overlay = cursor, click
+  rings, captions, highlights, title cards; server waits shown with a "computing" badge and time-compressed. Output
+  `<promo>/tutorials/paperfold_tutorial_0{0..3}_*.mp4` + `_all_in_one.mp4`. Scroll the page with JS, never the wheel
+  over a 3D viewer (OrbitControls zooms). The flight page logs every flight (the recordings add some to `flights`).
+  Flight page: *fly on RANS data* (`/api/design/rans`, `services.rans_design` = DB design with exactly these params and
+  >= 3 elastic 5 m/s RANS points -> `run_flight(anchor=...)`); preset `champion` now holds design 591's exact params
+  (RANS points in the Aero polars, 17.81 m RANS-anchored vs 12.7 m fast model on the standard throw - the fast model
+  rates the champion and the arrow equal, RANS separates them).
+* **LinkedIn CFD reel (2026-11-30):** `scripts/cfd_reel.py` (10 s, `--size 1080x1080` / `1920x1080`, music
+  `05_short_clips_and_reels_B` from 1.6 s) -> `<promo>/linkedin_cfd_reel/` (+ `linkedin_post_cfd_reel.md`). Champion
+  591 at alpha 8 (RANS run 1533; internal VTK written by `final_video._ensure_internal_vtk`). Slice planes fixed in the
+  air travel aft along U in the body frame; streamwise vorticity omega.u*L/V (+-3), masked within 3 mm of the paper
+  (baffle gradients are garbage: 1e6 without the mask); arrows = in-plane velocity relative to still air. Streamlines
+  barely twist (~1 turn over 0.5 m: the 6-12 mm wake cells diffuse the core), so the arrows show the roll-up.
+  `scripts/cfd_reels.py --variant qcrit|smoke|laser|alpha|versus|pressure|all` = 6 more scenes/styles (output
+  `<promo>/linkedin_cfd_reel/variants/`, captions.md). Q-criterion falls ~30x beyond 0.3 m (mesh), so two iso levels
+  (3 solid, 0.45 glass). Paper Cp per side: baffle patch normals point out of the fluid -> offset each side by
+  -0.3 mm * normal. Pressure slices use cell data (point averaging across the baffle smears the jump).
 * **Final soundtrack (chosen by the author, 2026-11-28):** `01_full_workflow_v2_B` → `05_short_clips_and_reels_B` →
   `02_ultimate_study_A`, `--switch-chapters 4,8 --xfade 4` (tracks in `<promo>/soundtracks/`), output
   `<promo>/final/paperfold_final_music.mp4`. Run 7's video (409 s, slot slides) needs `--switch 123.6,286.5`: track 2 is

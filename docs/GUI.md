@@ -18,7 +18,7 @@ three.js r170 (vendored, import map in `base.html`). The **current design** is s
 `GET /api/meta, /api/status, /api/designs, /api/flights, /api/jobs, /api/train/runs, /api/train/models,
 /api/cfd/<id>/render.png` · `POST /api/design/build {params}, /api/design/save {name, params},
 /api/aero/sweep {params, V, beta, surrogate}, /api/aero/field {params, alpha, beta, V, elastic,
-streamlines, exaggerate}, /api/flight/run {params, launch, wind, surrogate, name},
+streamlines, exaggerate}, /api/flight/run {params, launch, wind, surrogate, name, rans}, /api/design/rans {params} (RANS sweep of this exact design?),
 /api/promo/save (multipart file), /api/promo/render (flight MP4), /api/promo/fold (fold-sequence MP4), /api/train/queue {kind: presets|lhs|active},
 /api/train/run {parallel, procs, iters}, /api/train/fit {model}, /api/train/clear_failed`.
 

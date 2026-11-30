@@ -59,6 +59,8 @@ Turbulence can help or hurt a single flight – that is why the study averages t
 
 The **Flight** page flies the current design with the launch and weather sliders, shows the flight in 3D with
 several cameras (the wings flex with the load), telemetry plots and the statistics, and can record the view (*rec*)
-or render an MP4 on the server.
+or render an MP4 on the server. Tick *fly on RANS data* to fly a design on its own RANS polar when the database has
+one (the `champion` preset: 17.8 m on the standard throw, ~12.7 m on the fast model, which rates the classic arrow
+about the same; on its RANS data the arrow flies 9.6 m).
 
 **Next:** [Tutorial 4 – score and compare designs](04_score_and_compare.md).
