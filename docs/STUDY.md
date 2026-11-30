@@ -3,14 +3,17 @@
 Long-running, resumable study:
 
 ```
-uv run python -m paperfold.study --hours 20 --workers 4 --out data/study_run5 --score v2 --seed-from data/study_run4
+uv run python -m paperfold.study --hours 20 --workers 8 --out data/study_run7 --score v2 --seed-from data/study_run6
 ```
 
 State: `<out>/state.json`, every evaluation: `<out>/evals.jsonl`, log: `<out>/study.log`,
 report: `<out>/report/` (copied with a comparative flight video to `<promo>/<out folder name>/`).
 Re-running the same command resumes at the recorded stage. `--seed-from` adds the 15 best designs per family
 of an earlier study to the stage-A seeds (re-scored with the current score). Runs on record:
-`data/study_run4` (score v1, results in STUDY_RESULTS.md), `data/study_run5` (score v2).
+`data/study_run4` (score v1), `data/study_run5`, `data/study_run6` (superseded: centre-line slot in the mesh),
+`data/study_run7` (current; results in STUDY_RESULTS.md). `scripts/run7_pipeline.sh` chains slot marking, the
+calibration re-sweep (`scripts/run7_prep.py`), the study, the acceptance and the arrow check; `scripts/check_videos.py
+watch` renders review videos at each milestone.
 
 ## Design space
 
@@ -64,7 +67,7 @@ E report (charts, hall of fame, crease templates, comparative flight video)
 → **F RANS acceptance** (separate script, run after E):
 
 ```
-uv run python scripts/rans_acceptance.py --study data/study_run6      # ~2 h, resumable (acceptance.json)
+uv run python scripts/rans_acceptance.py --study data/study_run7      # ~1.5 h, resumable (acceptance.json)
 uv run python scripts/rans_anchor_check.py [--retrim] [--ids ...]     # any designs with a RANS alpha sweep
 ```
 
@@ -87,6 +90,12 @@ run-6 refit, 303 of the 490 best designs failed the stability rule because the E
 margin. That is why R and B2 exist, and why `Study.best()` and `rans_acceptance.candidates` filter on
 `state['final_calib']`. Since run 6 the GP below only chooses active-learning runs; its target (RANS − uncalibrated
 VLM) would double count with the calibration.
+
+**Run 7: slot-free mesh.** The lattice (= CFD surface) had a wedge-shaped slot at wing roots (end stations at
+constant η while the root edge is tilted in the surface frame); `panels._edge_line` now follows the real edge.
+404 RANS runs were relabelled `status='slot'` (`scripts/mark_slot_runs.py`), 27 calibration designs re-swept. On
+the corrected surfaces the Cm part of the calibration fails its gate (no significant neutral-point error any more);
+only the lift part is used.
 
 **Where the surrogate was trained and used (run 5):** A and B run on low fidelity only (VLM + paper shell + 6-DOF). The GP
 surrogate (ΔC = RANS − VLM) is *trained* in C, after the hall-of-fame RANS sweeps and after every active-learning

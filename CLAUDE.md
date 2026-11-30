@@ -179,9 +179,34 @@ check `data/logs/train_loop_3.log` and the Train page.
     lock falls from 0 to 12 deg (stable); classic pitches up above 8-12 deg; wide *rises* from 0 deg (unstable in RANS, although
     the calibrated VLM gives 4-5 %). The AR-linear calibration misses straight AR-3 wings (open; a family term or AR^2
     term would need more wide RANS data). `study_pdf.cm_story` summarises this from acceptance.json.
+* **Centre-line slot in the lattice / CFD surface ("cut bug", found by the author in the video, 2026-11-29).**
+  `panels.lattice` placed the end stations of every surface at constant eta. A wing root lies exactly on the centre
+  plane, but dihedral + incidence tilt it by up to ~1 mm in the surface's (xi, eta) frame (e_xi = x projected on the
+  plane has a y component), so the root line was cut along a short piece only and the root strip became a wedge:
+  a slot along the centre line, 7-9 % of the wing area of the run-6 lock / wide finalists, ~7 % of the arrow and most
+  classic designs with RANS runs (older lock designs up to 45 %), < 0.5 % only for run 6's best classic designs; same at winglet folds of wide designs. The CFD STL is written from the lattice, so RANS saw
+  the slot too. Fix: `_edge_line` - end strips follow the real root / tip edge (boundary chain from the extreme
+  vertex); test `test_lattice_covers_surfaces` (coverage + no vortex-core sensitivity: a 1st attempt let the wings
+  overlap by 0.9 mm and the solution flipped sign with the core size). **Impact: run 6's champion 458 was stable
+  only because of the slot** - on the closed surface its RANS Cm rises from 4 to 16 deg (no trim, 6.2 m on its RANS
+  polar instead of 14.7 m); the arrow barely changes (10.0 m vs 9.1 m). `scripts/mark_slot_runs.py` relabelled 404
+  of 471 RANS runs (158 designs) `status='slot'` (DB backup `paperfold_backup_20261129_preslot.db`); new runs carry
+  `extra.root_edges = 1`. Run 7 (`scripts/run7_pipeline.sh`: mark, `run7_prep.py` re-sweeps 27 calibration designs,
+  study `data/study_run7`, acceptance, arrow check -> `report/arrow_rans.json`). Design 462 / 463 = 458 / arrow
+  copies swept on the fixed surface (`data/rootfix_ids.json`, `data/rootfix_check.json`). Lesson: check that the
+  discretised surface covers the geometry (area ratio), not only that the outline is right.
+* **Run 7 result (2026-11-30, `data/study_run7`, current):** 5,264 evaluations, 1,462 valid (no wide design is
+  stable any more). Calibration 0ed60d2d: CL gate passed, **Cm gate closed** (0.0205 vs 0.0219) - on slot-free
+  surfaces the structured VLM neutral-point error of run 6 is gone, so Cm is uncorrected; captions / PDF text branch
+  on `cv['gate_Cm']` (`calib.static_margin_shift` returns 0 when the gate is closed). Champion **591** (Nakamura lock,
+  from 584, elevator 11.3 -> 15.0 deg = slit limit), RANS trim 6.9 deg / 9.3 %, score 14.89, mean 16.2 m, gusts 16.0 m;
+  arrow (463 = preset 4 on the fixed mesh) 9.9 m, score 8.61 -> +64 %. All 4 finalists are locks at the 15 deg limit
+  (kept; noted in the report). The fast model ranked classic first (579, 7 % RANS margin, 14.9 m on its polar).
+  Review checks: `<promo>/checks`, archived in `<promo>/archive/human_in_the_loop` (never delete the archive).
 * **Final soundtrack (chosen by the author, 2026-11-28):** `01_full_workflow_v2_B` → `05_short_clips_and_reels_B` →
   `02_ultimate_study_A`, `--switch-chapters 4,8 --xfade 4` (tracks in `<promo>/soundtracks/`), output
-  `<promo>/final/paperfold_final_music.mp4`.
+  `<promo>/final/paperfold_final_music.mp4`. Run 7's video (409 s, slot slides) needs `--switch 123.6,286.5`: track 2 is
+  178.8 s and track 3 123 s, so check segment lengths against track lengths whenever chapters change.
 * `scripts/final_video.py` (+ `--preview` PNG per second in data/shots) is the final long-form video;
   `scripts/add_soundtrack.py` chains tracks with crossfades at chapter times (`--chapters ... --switch-chapters`).
 

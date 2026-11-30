@@ -1,4 +1,62 @@
-# Study results – the ultimate paper airplane (run 6, 2026-11-28/29)
+# Study results – the ultimate paper airplane (run 7, 2026-11-29/30)
+
+Re-run after the **centre-line slot** fix (author's video review: the panel mesh, which is also the CFD surface,
+left a wedge-shaped gap at the wing root; run 6's champion was stable only because of it – see CLAUDE.md).
+Same method as run 6: 5,264 evaluations (1,462 valid: foldable, no torn creases, aeroelastically sound, statically
+stable with ≥ 3 % margin, all flights valid), score v2 = 0.45 mean + 0.25 worst + 0.30 gust distance, every aero
+table RANS-calibrated. Study: `data/study_run7` (stages A–E plus R/B2, 9.1 h after a 2.8 h calibration re-sweep),
+RANS acceptance: `data/study_run7/report/acceptance.md`. Full PDF report: `<promo>/final/paperFold_study_report.pdf`.
+
+## Low-fidelity ceilings (final calibration 0ed60d2d)
+
+| family | evaluated | valid | best score |
+|---|---|---|---|
+| classic (arrow-type) | 2,183 | 813 | 14.19 |
+| Nakamura lock | 2,165 | 649 | 14.00 |
+| wide glider | 916 | 0 | – (all statically unstable at 5 m/s) |
+
+**Calibration on slot-free surfaces.** 27 calibration designs were re-swept (135 RANS runs); the final fit (54
+designs, 270 points) passes the gate for lift (LOO RMSE 0.035 vs 0.044) but **not for Cm** (0.0205 vs 0.0219, 6 %
+better, gate 15 %): the structured neutral-point error of run 6 (3–8 % c) is no longer significant, so the Cm part is
+switched off. Part of that "VLM error" was the slot, treated differently by the potential-flow and the viscous
+solver. The calibration did not change during stage C, so stage R found no drift (400/400 re-scored designs valid).
+With the slot closed the fast model now also agrees with run 6's RANS finding: no straight wide wing is stable.
+
+## RANS acceptance (stage F)
+
+12 candidates got RANS α-sweeps and were flown on RANS-anchored tables with an elevator re-trim; the best four
+re-trims were rebuilt with the real elevator angle, swept again and flown with no shift.
+
+| design | family | elevator | RANS trim / margin | score | mean | worst | gusts | accepted |
+|---|---|---|---|---|---|---|---|---|
+| **591** (from 584) | Nakamura lock | 11.3° → 15.0° | 6.9° / 9.3 % | **14.89** | 16.2 m | 11.2 m | 16.0 m | yes |
+| 593 (from 585) | Nakamura lock | 14.7° → 15.0° | 6.4° / 10.6 % | 14.60 | 15.2 m | 11.0 m | 16.7 m | yes |
+| 590 (from 586) | Nakamura lock | 12.7° → 15.0° | 5.7° / 11.4 % | 14.54 | 15.2 m | 10.8 m | 16.6 m | yes |
+| 592 (from 589) | Nakamura lock | 10.8° → 15.0° | 5.5° / 12.3 % | 14.34 | 15.0 m | 10.4 m | 16.6 m | yes |
+| arrow (design 463 = preset 4, fixed mesh) | classic preset | 5° | 4.9° / 13.8 % | 8.61 | 9.9 m | 5.9 m | 9.0 m | – |
+
+**Champion: design 591, Nakamura lock on a portrait sheet.** Lock angle 37°, lock fraction 0.28, lock gap 10 mm,
+lock drop 20 mm, keel 13/15 mm, dihedral −4°, no winglets, elevator slits 18 × 25 mm at 15° up. Throws 17.8 / 11.2 /
+19.5 m: **+64 % mean distance and +78 % in gusts** against the arrow, both flown on their own RANS sweeps.
+
+* The fast model ranked classic designs first (14.19 vs 14.00); on their RANS polars the locks fly further (re-trimmed
+  15.1–15.8 vs 14.75 for the best classic, 579, which is stable with a 7 % RANS margin). RANS decided the family.
+* Every lock needed *more* up-elevator than the fast model (Cm shift +0.008 … +0.011), and all four finalists hit the
+  15° slit limit, so they trim lower (5.5–6.9°) than the fast model aimed for. The limit was kept (15° is already a
+  strong deflection for a paper flap); a larger elevator range might fly a little further.
+* Run 6's champion 458 on the closed surface: no stable trim, 6.2 m on its RANS polar (was 14.7 m).
+
+## Lessons
+
+* Two models agreeing is not validation if they share an input: the VLM and RANS shared one panel mesh and its slot.
+  Check that the discretised surface covers the geometry (area ratio; now `test_lattice_covers_surfaces`).
+* An interpretable calibration is a diagnostic: its neutral-point term lost significance once the mesh was fixed.
+* Human review found the slot in a video frame; every automated check (tests, energy audit, stability rule, RANS
+  acceptance) had passed.
+
+---
+
+# Run 6 (2026-11-28/29, superseded: its champion was stable only because of the centre-line slot in the shared VLM/CFD mesh)
 
 5,762 evaluations (1,556 valid: foldable, no torn creases, aeroelastically sound, statically stable with ≥ 3 %
 margin, all flights valid) over three families, score v2 = 0.45 mean + 0.25 worst + 0.30 gust distance. Every

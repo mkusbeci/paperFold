@@ -228,3 +228,23 @@ def test_rans_calibration_shifts_neutral_point():
     sm = -np.polyfit(CL2, out[4, :, 0, 0], 1)[0]
     assert CL2 == pytest.approx(1.1 * CL, abs=1e-9)                # lift-slope factor 1 + k0
     assert sm == pytest.approx((0.05 + 0.04) / 1.1, rel=1e-6)     # margin grows by the calibrated shift
+
+
+@pytest.mark.parametrize("name", ["arrow", "nakamura", "wide_glider"])
+def test_lattice_covers_surfaces(name):
+    """The vortex lattice (also the CFD surface) covers every lifting surface: a root edge tilted in the
+    surface's (xi, eta) frame once left a wedge-shaped slot along the centre line ("cut bug")."""
+    from paperfold.aero.panels import envelope_surfaces, lattice
+    from paperfold.aero.vlm import VLM, FlowCondition
+    from paperfold.geometry.designs import default_params
+    from paperfold.geometry.families import FAMILY_PRESETS
+    prm = dict(default_params(), **(PRESETS.get(name) or FAMILY_PRESETS[name]))
+    plane = PaperPlane(build(prm))
+    S = envelope_surfaces(plane)
+    lat = lattice(S)
+    for si, s in enumerate(S):
+        if abs(s.normal[2]) > 0.5:
+            assert lat.area[lat.surf == si].sum() == pytest.approx(s.poly.area, rel=0.01), s.name
+    # the wings meet at the centre line without overlapping: the solution must not depend on the vortex core
+    cl = [VLM(lat, ref_point=plane.cg, core=c).solve(FlowCondition(V=5, alpha=6)).CL for c in (2e-4, 2e-3)]
+    assert cl[0] == pytest.approx(cl[1], abs=0.01)

@@ -211,7 +211,7 @@ def execute_run(run_id: int, settings: of.CFDSettings | None = None) -> dict:
     ms = of.mesh_stats(d)
     db.update_run(run_id, status="done", seconds=res["seconds"], cells=ms.get("cells"),
                   cfd={k: (float(v) if v is not None else None) for k, v in coeffs.items()},
-                  extra={"mesh_ok": ms.get("mesh_ok"), "flap_geometry": 1})
+                  extra={"mesh_ok": ms.get("mesh_ok"), "flap_geometry": 1, "root_edges": 1})
     return {"ok": True, "coeffs": coeffs, "seconds": res["seconds"]}
 
 

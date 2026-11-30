@@ -47,6 +47,6 @@ Literature used is in `initial_library/` (local only, not in the repository — 
 
 Promo videos/screenshots go to `$PAPERFOLD_PROMO_DIR` (default `~/OneDrive/paperFold`); Suno soundtrack prompts are in
 `<promo>/soundtrack_prompts/`, and `scripts/add_soundtrack.py VIDEO TRACK [TRACK2 ...]` lays one or more
-crossfaded tracks under a video (fades, -16 LUFS). `scripts/final_video.py --study data/study_run5` renders the
+crossfaded tracks under a video (fades, -16 LUFS). `scripts/final_video.py --study data/study_run7` renders the
 ~5 min in-depth workflow video (fold → structure → VLM → RANS → surrogate → study → flights → results) with all
 text laid out by `paperfold/viz/overlay.py` (measured and fitted inside a title-safe margin).

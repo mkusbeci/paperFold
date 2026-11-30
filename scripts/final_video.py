@@ -792,6 +792,87 @@ def ch_cfd(f: Film, S: StudyData):
         f.hold(0.2)
     f.hold(4.0)
     flap_fix_frame(f, S)
+    slot_fix_frame(f, S)
+
+
+def slot_fix_frame(f: Film, S: StudyData):
+    """The centre-line slot (found by the author in a draft of this video): lattice before / after + RANS Cm."""
+    idp = ROOT / "data" / "rootfix_ids.json"
+    if not idp.exists():
+        return
+    import paperfold.aero.panels as pn
+    from paperfold.geometry.designs import build
+    from paperfold.model import PaperPlane
+    from paperfold.web.services import full_params
+    ids = {int(k): v for k, v in json.loads(idp.read_text()).items()}
+    d = db.get_design(458)
+    if d is None:
+        return
+    plane = PaperPlane(build(full_params(d["params"])))
+    Ssurf = pn.envelope_surfaces(plane)
+    fix = pn._edge_line
+    try:
+        pn._edge_line = lambda *a, **k: None
+        old = pn.lattice(Ssurf)
+    finally:
+        pn._edge_line = fix
+    new = pn.lattice(Ssurf)
+
+    def quads(P):
+        return pv.PolyData(P.reshape(-1, 3), np.c_[np.full(len(P), 4), np.arange(4 * len(P)).reshape(-1, 4)].ravel())
+
+    pl = pv.Plotter(off_screen=True, window_size=(W, H), shape=(1, 2), border=False)
+    for k, lat in enumerate((old, new)):
+        pl.subplot(0, k)
+        pl.set_background("#0a0e12", top="#1c2530")
+        hz = np.abs(lat.n[:, 2]) > 0.5
+        pl.add_mesh(quads(lat.P[hz]), color="#f3efe3", show_edges=True, edge_color="#203040", line_width=0.6)
+        if (~hz).any():
+            pl.add_mesh(quads(lat.P[~hz]), color="#9fb3c8", show_edges=True, edge_color="#203040", line_width=0.6)
+    A = [sum(lat.area[np.abs(lat.n[:, 2]) > 0.5]) for lat in (old, new)]
+    c = plane.mesh.V3.mean(0)
+    nfr = int(6 * f.fps)
+    for i in range(nfr):
+        a = -2.4 + 1.2 * i / nfr
+        cam = [(c[0] + 0.34 * np.cos(a), c[1] + 0.34 * np.sin(a), c[2] + 0.30), tuple(c), (0, 0, 1)]
+        for k in range(2):
+            pl.subplot(0, k)
+            pl.camera_position = cam
+        f.caption("Spotted by the author in a draft of this video: a slot along the centre line",
+                  f"left: the old mesh covers {100 * A[0] / A[1]:.0f} % of the wing (run-6 champion)  ·  right: fixed  ·  "
+                  "the vortex lattice is also the CFD surface",
+                  "the root strip was cut along a short piece only: a wedge-shaped gap at the wing root")
+        img = shot(pl)
+        f.add(img) if i else f.fade_to(img, 0.4, overlay=True)
+    pl.close()
+    # Cm polar with / without the slot + the story
+    fig = new_fig()
+    ax = fig.add_axes([0.08, 0.12, 0.50, TOP - 0.17])
+    q = "select alpha, cfd from cfd_runs where design_id=? and V=5 and beta=0 and aeroelastic=1 and status=? order by alpha"
+    for lab, did, st, ls in (("with the slot (run 6)", 458, "slot", "--"), ("root closed", ids[458], "done", "-")):
+        rows = db.q(q, (did, st))
+        if rows:
+            ax.plot([r["alpha"] for r in rows], [db.loads(r["cfd"])["Cm"] for r in rows], ls, color="#ff6b6b", lw=3,
+                    marker="o", label=lab)
+    ax.axhline(0, color="#8b9bab", lw=1)
+    ax.set_xlabel("angle of attack α [°]"); ax.set_ylabel("RANS Cm about the CG")
+    ax.legend(facecolor="#161d25", fontsize=15, loc="upper left")
+    from PIL import Image
+    im = Image.fromarray(fig_img(fig))
+    n_slot = len(db.runs("slot"))
+    ov.draw_text(im, "Two models agreed – and both were wrong", (int(0.63 * W), int(0.24 * H), int(0.96 * W), int(0.33 * H)),
+                 34, ov.ACCENT, bold=True, shadow=False)
+    ov.draw_text(im, "The fast model and RANS shared one surface, so they shared one error. Run 6's RANS-verified "
+                     "champion (lock, 14.7 m) was stable only because of the slot: with the root closed its Cm rises "
+                     "with α – no stable trim.\n\n"
+                     f"Fixed: end strips follow the real root edge. {n_slot} RANS runs set aside, calibration, study "
+                     "and acceptance re-run (run 7).",
+                 (int(0.63 * W), int(0.35 * H), int(0.96 * W), int(0.90 * H)), 27, ov.FG, shadow=False)
+    f.caption("Run-6 champion: falling Cm = stable, rising Cm = unstable",
+              "same design, same CFD settings, only the root closed  ·  lesson: check that the mesh covers the "
+              "geometry (an area ratio is a one-line test)")
+    f.fade_to(np.asarray(im), 0.5, overlay=True)
+    f.hold(9.0)
 
 
 def flap_fix_frame(f: Film, S: StudyData):
@@ -1089,10 +1170,17 @@ def calibration_chart(f: Film, S: StudyData):
     ax2.set_ylim(0, max(cv["Cm_none"], cv["CL_none"]) * 1.3)
     ax2.legend(facecolor="#161d25", fontsize=15, loc="upper left")
     dsm = calib.static_margin_shift(rec, 2.0) * 100
-    f.caption(f"5 · The RANS calibration: the fast model puts the neutral point {abs(dsm):.0f} % of the chord too far "
-              f"{'forward' if dsm > 0 else 'aft'}",
-              f"slope of the Cm error vs lift = neutral-point error  ·  fitted on {raw['n']} RANS points of "
-              f"{raw['designs']} designs  ·  used only where it beats 'no correction' for designs it has not seen")
+    if cv["gate_Cm"]:
+        title = (f"5 · The RANS calibration: the fast model puts the neutral point {abs(dsm):.0f} % of the chord too far "
+                 f"{'forward' if dsm > 0 else 'aft'}")
+        sub = (f"slope of the Cm error vs lift = neutral-point error  ·  fitted on {raw['n']} RANS points of "
+               f"{raw['designs']} designs  ·  used only where it beats 'no correction' for designs it has not seen")
+    else:
+        title = "5 · The RANS calibration: lift corrected, pitching moment needs no correction"
+        sub = (f"{raw['n']} RANS points of {raw['designs']} designs, slot-free surfaces  ·  the Cm fit beats 'no "
+               f"correction' by only {100 * (1 - cv['Cm_corr'] / cv['Cm_none']):.0f} % for unseen designs (gate: 15 %), "
+               f"so it is switched off  ·  lift: {100 * (1 - cv['CL_corr'] / cv['CL_none']):.0f} % better, used")
+    f.caption(title, sub)
     f.fade_to(fig_img(fig), 0.5, overlay=True)
     f.hold(7.0)
 
@@ -1102,7 +1190,7 @@ def ch_surrogate(f: Film, S: StudyData):
     from paperfold.surrogate.models import TARGETS
     from paperfold.surrogate.pipeline import dataset, load_model, quality_gate
     f.chapter(5, "Multi-fidelity: RANS calibration + surrogate",
-              "RANS corrects the fast model through 6 physics-structured coefficients  ·  a Gaussian process picks "
+              "RANS corrects the fast model through a physics-structured calibration  ·  a Gaussian process picks "
               "the next CFD runs  ·  quality gates decide what may be used")
     stage_map(f, S)
     X, Y, info = dataset()
@@ -1112,17 +1200,19 @@ def ch_surrogate(f: Film, S: StudyData):
     groups = {}
     for r in allr:
         b = r.get("batch") or ""
-        if r.get("status") not in ("done", "flatflap", "torn"):
+        if r.get("status") not in ("done", "flatflap", "torn", "slot"):
             continue
         g = ("superseded (no elevator in CFD)" if r.get("status") == "flatflap" else
              "superseded (torn 3D shape)" if r.get("status") == "torn" else
+             "superseded (centre-line slot)" if r.get("status") == "slot" else
              "study hall of fame" if b == "study_verify" else "RANS acceptance" if b.startswith("rans_acceptance") else
              "active learning" if b.startswith("al") else
              "presets" if b == "presets" else "Latin hypercube" if b.startswith("lhs") else "other")
         groups.setdefault(g, []).append(r)
     cols = {"presets": "#c792ea", "Latin hypercube": "#4fb3ff", "study hall of fame": "#ffb547",
             "active learning": "#4cd39b", "RANS acceptance": "#ff6b6b", "other": "#8b9bab",
-            "superseded (no elevator in CFD)": "#4a5562", "superseded (torn 3D shape)": "#6b5a4a"}
+            "superseded (no elevator in CFD)": "#4a5562", "superseded (torn 3D shape)": "#6b5a4a",
+            "superseded (centre-line slot)": "#5a4a6b"}
     for g, rr in groups.items():
         if g == "other":
             continue
@@ -1543,8 +1633,7 @@ def ch_results(f: Film, S: StudyData, flights=None):
     ld = max((r["cfd"]["CL"] / max(r["cfd"]["CD"], 1e-4) for r in rans), default=None)
     foot = (f"RANS-verified: best L/D {ld:.1f}  ·  " if ld else "") + \
            f"{len(S.evals):,} designs evaluated  ·  {len(db.runs('done'))} RANS runs" + \
-           (f" (+{len(db.runs('flatflap')) + len(db.runs('torn'))} superseded)"
-            if db.runs("flatflap") or db.runs("torn") else "")
+           (f" (+{n_sup} superseded)" if (n_sup := sum(len(db.runs(s_)) for s_ in ("flatflap", "torn", "slot"))) else "")
     f.chapters.append({"num": 9, "title": "Results", "t": round(f.t, 2)})
     f.fade_to(ov.card(W, H, "The champion", sub, None, foot), 0.6)
     f.hold(6.0)
@@ -1566,12 +1655,15 @@ def main():
     ap.add_argument("--out", default=None)
     ap.add_argument("--chapters", default="0,1,2,3,4,5,6,7,8,9")
     ap.add_argument("--preview", action="store_true")
+    ap.add_argument("--out-dir", default=None, help="exact output folder (review checks); default <out>/final")
+    ap.add_argument("--name", default=None, help="file name without extension (default paperfold_final_<ts>)")
     a = ap.parse_args()
     S = StudyData(ROOT / a.study if not Path(a.study).is_absolute() else Path(a.study))
-    out_dir = Path(a.out or os.environ.get("PAPERFOLD_PROMO_DIR", Path.home() / "OneDrive" / "paperFold")) / "final"
+    out_dir = Path(a.out_dir) if a.out_dir else         Path(a.out or os.environ.get("PAPERFOLD_PROMO_DIR", Path.home() / "OneDrive" / "paperFold")) / "final"
     out_dir.mkdir(parents=True, exist_ok=True)
     ts = int(time.time())
-    path = out_dir / f"paperfold_final_{ts}.mp4"
+    stem = a.name or f"paperfold_final_{ts}"
+    path = out_dir / f"{stem}.mp4"
     FILM = Film(path, a.fps, (ROOT / "data" / "shots" / f"final_{ts}") if a.preview else None)
     f = FILM
     chs = [int(x) for x in a.chapters.split(",")]
@@ -1588,7 +1680,7 @@ def main():
             fn(f, S)
         print(f"chapter {c} done at {f.t:.1f} s video, {time.time() - t0:.0f} s wall", flush=True)
     f.close()
-    (out_dir / f"paperfold_final_{ts}_chapters.json").write_text(json.dumps(
+    (out_dir / f"{stem}_chapters.json").write_text(json.dumps(
         {"video": str(path), "duration": round(f.t, 2), "study": str(S.folder), "chapters": f.chapters}, indent=1))
     print("saved", path, f"{f.t:.1f} s")
 

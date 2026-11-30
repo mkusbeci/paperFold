@@ -296,6 +296,44 @@ def _intervals(poly: Polygon, eta: float):
     return min(xs), max(xs)
 
 
+def _edge_line(poly: Polygon, e_edge: float, width: float, slope_max: float = 0.12):
+    """The straight polygon edge at the end eta = e_edge of a surface (wing root on the centre plane, tip
+    chord at a winglet fold): (xi_min, xi_max, eta(xi)), following the boundary chain from the extreme vertex
+    while it runs roughly along xi.  None when the end of the surface is a point (swept tip)."""
+    c = np.asarray(poly.exterior.coords)[:-1]
+    n = len(c)
+    if n < 3:
+        return None
+    k = int(np.argmin(np.abs(c[:, 1] - e_edge)))
+    chain = [k]
+    for step in (1, -1):
+        j, sgn = k, 0
+        for _ in range(n - 1):
+            nj = (j + step) % n
+            d = c[nj] - c[j]
+            if abs(d[0]) < 1e-9 or abs(d[1]) > slope_max * abs(d[0]) + 1e-5:
+                break
+            if sgn and np.sign(d[0]) != sgn:
+                break
+            sgn = np.sign(d[0])
+            if nj in chain:
+                break
+            (chain.append if step == 1 else chain.insert)(*((nj,) if step == 1 else (0, nj)))
+            j = nj
+    v = c[chain]
+    o = np.argsort(v[:, 0])
+    xs, es = v[o, 0], v[o, 1]
+    if np.ptp(xs) < 1e-3 or np.any(np.diff(xs) <= 0):
+        return None
+    inward = 1.0 if e_edge <= np.mean(c[:, 1]) else -1.0
+    lim = e_edge + inward * 0.75 * width               # never reach the next station
+
+    def f(xi, xs=xs, es=es):
+        e = float(np.interp(xi, xs, es))
+        return min(e, lim) if inward > 0 else max(e, lim)
+    return xs[0], xs[-1], f
+
+
 def _ring_geometry(P: np.ndarray, te: np.ndarray):
     """Vortex rings shifted 1/4 panel aft, collocation at 3/4 chord."""
     le_l, le_r, te_r, te_l = P[:, 0], P[:, 1], P[:, 2], P[:, 3]
@@ -327,6 +365,21 @@ def lattice(surfaces: list[Surface], panel: float = 0.008, n_chord_min: int = 3,
         etas[0] += eps
         etas[-1] -= eps
         ext = [_intervals(S.poly, e) for e in etas]
+        # end stations that are real edges (wing root on the centre plane, tip chord): the strip boundary
+        # follows the edge line.  Dihedral plus incidence tilt a root edge by up to ~1 mm in (xi, eta); a
+        # constant-eta station then cut it along a short piece only and the end strip became a wedge - a
+        # slot along the centre line in the VLM and in the CFD surface ("cut bug", fixed 2026-11-29).
+        eta_fn = [None] * (ns + 1)
+        for j, e_edge in ((0, y0), (ns, y1)):
+            ed = _edge_line(S.poly, e_edge, etas[1] - etas[0] if j == 0 else etas[-1] - etas[-2])
+            if ed is not None:
+                ext[j] = (ed[0], ed[1])
+                eta_fn[j] = ed[2]
+
+        def corner(j, e, f):
+            xi = e[0] + f * (e[1] - e[0])
+            return (xi, etas[j] if eta_fn[j] is None else eta_fn[j](xi))
+
         chord_med = np.median([b - a for a, b in [e for e in ext if e]] or [panel])
         nc = int(np.clip(np.ceil(chord_med / panel), n_chord_min, n_chord_max))
         for j in range(ns):
@@ -335,10 +388,10 @@ def lattice(surfaces: list[Surface], panel: float = 0.008, n_chord_min: int = 3,
                 continue
             for i in range(nc):
                 fa0, fa1 = i / nc, (i + 1) / nc
-                le_l = (ea[0] + fa0 * (ea[1] - ea[0]), etas[j])
-                le_r = (eb[0] + fa0 * (eb[1] - eb[0]), etas[j + 1])
-                te_r = (eb[0] + fa1 * (eb[1] - eb[0]), etas[j + 1])
-                te_l = (ea[0] + fa1 * (ea[1] - ea[0]), etas[j])
+                le_l = corner(j, ea, fa0)
+                le_r = corner(j + 1, eb, fa0)
+                te_r = corner(j + 1, eb, fa1)
+                te_l = corner(j, ea, fa1)
                 quad = np.array([le_l, le_r, te_r, te_l])
                 Ps.append(S.to_world(quad[:, 0], quad[:, 1]))
                 surf_i.append(si)

@@ -790,6 +790,13 @@ def build_pdf(S, figs, data, out_pdf):
     ffp = S.folder / "report" / "flap_fix.json"
     ff = json.loads(ffp.read_text()) if ffp.exists() else None
     n_done, n_ff, n_torn = len(db.runs("done")), len(db.runs("flatflap")), len(db.runs("torn"))
+    n_slot = len(db.runs("slot"))
+    n_sup = n_ff + n_torn + n_slot
+    rfp = ROOT / "data" / "rootfix_check.json"
+    rfc = json.loads(rfp.read_text()) if rfp.exists() else {}
+    rip = ROOT / "data" / "rootfix_ids.json"
+    rfi = json.loads(rip.read_text()) if rip.exists() else {}
+    cal_g = bool(((D.get("calib") or {}).get("cv") or {}).get("gate_Cm", True))
 
     # ---------------------------------------------------------------- title page
     story += [Spacer(1, 2.2 * cm), Paragraph("The search for the ultimate paper airplane", TITLE), Spacer(1, 0.4 * cm),
@@ -797,8 +804,8 @@ def build_pdf(S, figs, data, out_pdf):
               Paragraph(time.strftime("%d %B %Y"), SUB), Spacer(1, 1.2 * cm)]
     key = [["one A4 sheet · no glue · at most three cuts", ""],
            ["designs evaluated", f"{len(ev):,} ({n_valid:,} valid)"],
-           ["RANS CFD runs (OpenFOAM)", f"{n_done}" + (f" (+{n_ff + n_torn} superseded, Sections 4.1, 7.1)"
-                                                     if n_ff or n_torn else "")],
+           ["RANS CFD runs (OpenFOAM)", f"{n_done}" + (f" (+{n_sup} superseded, Sections 4.1, 4.2, 7.1)"
+                                                     if n_sup else "")],
            ["champion", f"{FAM_NAME[w['family']]} family, {sheet} sheet" + (", RANS-accepted" if accepted else "")],
            ["standard throw (6.5 m/s, 1.8 m)", f"{champ_d:.1f} m" + (f" vs {arrow_d:.1f} m for the classic arrow" if arrow_d else "")
             if champ_d else f"{w['distance']:.1f} m (mean of three throws)"],
@@ -841,9 +848,12 @@ def build_pdf(S, figs, data, out_pdf):
                   f" flies {lw_scr['distance']:.1f} m on its own RANS polar, but its RANS static margin is only "
                   f"{100 * lw_t['sm']:.0f} %, below the 3 % rule" if lw_t and lw_t["sm"] < 0.03 else
                   f" has no stable trim on its own RANS polar" if not lw_t else
+                  f" is stable on its own RANS polar ({100 * lw_t['sm']:.0f} % margin) but flies only "
+                  f"{lw_scr['distance']:.1f} m there, less than the {FAM_NAME[w['family']]} designs on theirs"
+                  if lw_t and lw["family"] != w["family"] else
                   f" flies {lw_scr['distance']:.1f} m on its own RANS polar")
-        para(f"The champion was named only after a RANS acceptance stage (Section 6.3): the low-fidelity winner, a "
-             f"{FAM_NAME[lw['family']]} design that scored {lw.get('final', lw['score']):.2f},{lw_why}. The champion is "
+        para(f"The champion was named only after a RANS acceptance stage (Section 6.3): the low-fidelity winner, "
+             f"{'an' if FAM_NAME[lw['family']][0] in 'aeiou' else 'a'} {FAM_NAME[lw['family']]} design that scored {lw.get('final', lw['score']):.2f},{lw_why}. The champion is "
              f"the best design that passes: its elevator angle was corrected from {w['elevator_from']:.1f}° to "
              f"{w['elevator']:.1f}° using its RANS polar, and with its own RANS sweep it glides in a stable trim at "
              f"α ≈ {mk['alpha']:.0f}° with a static margin of {100 * mk['sm']:.0f} % of the reference chord."
@@ -856,6 +866,18 @@ def build_pdf(S, figs, data, out_pdf):
                  "cause was a lock crease that the real tip could not fold over, so the previous run's lock champions "
                  "could not be folded as described. The author's next question — why every centre of mass sat behind the "
                  "centre of lift — led to the RANS calibration of the fast model that the whole final search runs on.")
+    if n_slot:
+        ch6 = rfc.get(str(rfi.get("458", "")), {})
+        para("<b>This is the second version of this report.</b> In the final video of the previous run the author noticed "
+             "a thin slot along the centre line of the airplane, in the vortex-lattice view and in the CFD view. The panel "
+             "mesher had left a wedge-shaped gap at the wing root (7–9 % of the wing area of the lock and wide finalists), "
+             "and because the CFD surface is exported from the same mesh, RANS saw the same gap: the two models agreed "
+             "with each other and were both wrong. The previous champion (a Nakamura lock, 14.7 m, 4.3 % RANS margin) was "
+             "stable only because of the slot"
+             + (f"; with the root closed it has no stable trim and flies {ch6['distance']:.1f} m on its RANS polar"
+                if ch6.get("distance") else "")
+             + f". The mesher was fixed, {n_slot} RANS runs were set aside, and the calibration, the search and the "
+               "acceptance were re-run (run 7, Section 4.2). Every number in this report is from that re-run.")
     if n_ff or n_torn:
         para("Earlier runs had exposed two errors in the geometry chain: the RANS surface lacked the elevator deflection"
              + (f" ({n_ff} runs set aside, Section 4.1)" if n_ff else "")
@@ -866,13 +888,14 @@ def build_pdf(S, figs, data, out_pdf):
         para(f"It glides in a statically stable trim at α = {mk['alpha']:.1f}° with a static margin of "
              f"{100 * mk['sm']:.1f} % of the reference chord and a trimmed L/D of {mk['LD']:.1f} (5 m/s).")
     para("Main conclusions are given in Section 9. The most important methodological lesson is that an optimiser finds "
-         "every weakness of the models and of the objective: five study runs were stopped or corrected because the best "
+         f"every weakness of the models and of the objective: {'six' if n_slot else 'five'} study runs were stopped or corrected because the best "
          "designs exploited a model bug or an incomplete objective, or because a reviewer found an error"
          + ("; in run 5 the optimiser exploited a pitching-moment bias of the low-fidelity stall model that only RANS "
-            "revealed, and in this run it parked its best designs on the stability margin of the first calibration, so every "
-            "score was recomputed when the calibration was refitted" if accepted else "")
+            f"revealed, and in {'run 6' if n_slot else 'this run'} it parked its best designs on the stability margin of "
+            "the first calibration, so every score is recomputed when the calibration is refitted" if accepted else "")
          + (". The RANS cases themselves had to be audited too, because their surface lacked the elevator deflection"
-            if n_ff else "") + " (Section 8).")
+            if n_ff else "")
+         + (", and later a gap at the wing root that the fast model and the CFD shared" if n_slot else "") + " (Section 8).")
 
     # ---------------------------------------------------------------- 2 problem
     para("2 Problem definition", H1)
@@ -1026,7 +1049,12 @@ def build_pdf(S, figs, data, out_pdf):
          + (f" Final fit: {cal['n']} points of {cal['designs']} designs; Cm error {cal['cv']['Cm_corr']:.4f} vs "
             f"{cal['cv']['Cm_none']:.4f} uncorrected ({'used' if cal['cv']['gate_Cm'] else 'not used'}), CL "
             f"{cal['cv']['CL_corr']:.4f} vs {cal['cv']['CL_none']:.4f} ({'used' if cal['cv']['gate_CL'] else 'not used'}); "
-            f"the VLM's neutral point lies {100 * cal['np_shift']:.1f} % of the chord too far forward at AR = 2."
+            + (f"the VLM's neutral point lies {100 * cal['np_shift']:.1f} % of the chord too far forward at AR = 2."
+               if cal['cv']['gate_Cm'] else
+               "the Cm part is switched off. On the slot-free surfaces of run 7 the structured neutral-point error found "
+               "in run 6 (3–8 % of the chord) is no longer significant: what remains of the VLM–RANS pitching-moment "
+               "difference is design-specific scatter that six coefficients cannot predict for unseen designs. Part of "
+               "the earlier 'neutral-point error' was the two models treating the root slot differently.")
             if cal else ""))
     figure(figs.get("calib"), "RANS calibration. Left: Cm error (RANS − VLM) against the VLM lift coefficient, coloured by "
                               "aspect ratio, with the fitted lines; the slope is the neutral-point error. Right: "
@@ -1100,6 +1128,41 @@ def build_pdf(S, figs, data, out_pdf):
                          f"{c_['bias_flat']:+.4f} → {c_['bias_flap']:+.4f}"])
         table(rows, [3 * cm, 4.8 * cm, 4.2 * cm, 4.4 * cm],
               f"Same {ff['pairs']} cases ({ff['designs']} designs, α 0–16°, 5 m/s) before and after the fix.")
+    if n_slot:
+        para("4.2 Mesh error: the centre-line slot", H2)
+        para("The vortex lattice places chordwise strips between span stations. The end stations of every surface were "
+             "placed at a constant span coordinate in the surface's own (ξ, η) frame. A wing root lies on the centre "
+             "plane, but dihedral and incidence tilt it by up to about 1 mm in that frame, so the root station cut the "
+             "root edge along a short piece only and the root strip became a wedge: a slot along the centre line, open "
+             "towards the trailing edge (and the same at the winglet folds of wide designs). The CFD surface is written "
+             "from the lattice, so every RANS case saw the slot too. Lock and wide finalists lost 7–9 % of their wing "
+             "area, the arrow about 7 %, some older lock designs up to 45 %; only the best classic designs of run 6 were "
+             "almost unaffected. The author found it in the final video of run 6 (vortex-lattice chapter and RANS "
+             "streamline view). Fix: the end strips follow the real root and tip edges (the boundary chain from the "
+             "extreme vertex); a regression test checks that the meshed area equals the area of every surface and that "
+             "the solution does not depend on the vortex-core size (a first fix let the two wings overlap by 0.9 mm and "
+             f"the solution changed sign with the core size). {n_slot} RANS runs of designs whose old mesh covered less "
+             "than 99.5 % of a surface were relabelled 'slot' and excluded; 27 calibration designs were re-swept.")
+        ch_, ar_ = rfc.get(str(rfi.get("458", "")), {}), rfc.get(str(rfi.get("4", "")), {})
+        q_ = ("select alpha, cfd from cfd_runs where design_id=? and V=5 and beta=0 and aeroelastic=1 and status=? "
+              "order by alpha")
+        rows = [["α", "run-6 champion: Cm with slot", "Cm root closed", "arrow: Cm with slot", "Cm root closed"]]
+        old_c = {r["alpha"]: db.loads(r["cfd"])["Cm"] for r in db.q(q_, (458, "slot"))}
+        new_c = {r["alpha"]: db.loads(r["cfd"])["Cm"] for r in db.q(q_, (rfi.get("458", -1), "done"))}
+        old_a = {r["alpha"]: db.loads(r["cfd"])["Cm"] for r in db.q(q_, (4, "slot"))}
+        new_a = {r["alpha"]: db.loads(r["cfd"])["Cm"] for r in db.q(q_, (rfi.get("4", -1), "done"))}
+        fm = lambda d_, k: f"{d_[k]:+.4f}" if k in d_ else "-"
+        for al in sorted(set(new_c) | set(new_a)):
+            rows.append([f"{al:.0f}°", fm(old_c, al), fm(new_c, al), fm(old_a, al), fm(new_a, al)])
+        if len(rows) > 1:
+            table(rows, [1.4 * cm, 4.2 * cm, 3.2 * cm, 3.8 * cm, 3.2 * cm],
+                  "RANS pitching moment about the CG at 5 m/s with and without the slot. Falling Cm = statically stable.")
+        para("With the slot the run-6 champion's Cm fell with α (trim at 9°, 4.3 % margin); with the root closed it is "
+             "flat to 8° and rises above, so it has no stable trim"
+             + (f" and flies {ch_['distance']:.1f} m on its RANS polar instead of 14.7 m" if ch_.get("distance") else "")
+             + ". The arrow stays stable (Section 6.3)"
+             + ". The fast model and RANS had agreed on the champion because they were computed on the same flawed "
+               "surface; agreement between models validates the physics they implement, not the geometry they share.")
     figure(figs.get("polars"), "Champion at 5 m/s: rigid and elastic VLM polars with the RANS α-sweep (red). A negative "
                                "Cm slope means static stability.")
     para("5 Surrogate training", H1)
@@ -1214,6 +1277,14 @@ def build_pdf(S, figs, data, out_pdf):
                      f"reference, the classic arrow flown on its own RANS sweep in the same way scores {ar['score_v2']:.2f} "
                      f"(mean {ar['distance']:.1f} m, worst {ar['worst']:.1f} m, gusts {ar['gust_mean']:.1f} m)"
                      + (f", trimmed at α = {t['alpha']:.1f}° with a {100 * t['sm']:.0f} % margin" if t else "") + ".")
+            lim = [r for r in acc["final"] if r.get("elevator", 0) >= 14.95]
+            if lim:
+                para(f"{len(lim)} of {len(acc['final'])} finalists reached the 15° elevator limit of the design space: "
+                     "the re-trim asked for more up-elevator than the slits allow, so these designs trim at a lower angle "
+                     "than the low-fidelity model aimed for "
+                     + ", ".join(f"({r['id']}: {r['rans_trim']['alpha']:.1f}°)" for r in lim if r.get("rans_trim"))
+                     + ". Their results are genuine (own RANS sweep, no shift), but a larger elevator range might fly "
+                       "a little further; 15° is already a strong deflection for a paper flap, so the limit was kept.")
             fs = cm_story(acc)
             txt = []
             for f, q in fs.items():
@@ -1245,10 +1316,13 @@ def build_pdf(S, figs, data, out_pdf):
                  "the low-fidelity winner (wide family) failed the RANS acceptance stage; the RANS surfaces lacked the "
                  f"elevator deflection ({n_ff} runs superseded); torn 3D shapes fixed ({n_torn} runs superseded). Its "
                  "champions turned out not to be foldable as described (lock tip too small) → run 6"],
-           ["6", f"this report ({len(ev):,} evaluations): physically foldable Nakamura lock, torn-crease rule, "
-                 "RANS calibration of the low-fidelity model built into every aero table, recalibrated stall onset, "
-                 "layer-weighted mass; after the calibration refit in stage C every ranking score was recomputed "
-                 "(stages R, B2)"]],
+           ["6", "physically foldable Nakamura lock, torn-crease rule, RANS calibration of the low-fidelity model built "
+                 "into every aero table, recalibrated stall onset, layer-weighted mass; after the calibration refit in "
+                 "stage C every ranking score was recomputed (stages R, B2). Its RANS-accepted champion (lock, 14.7 m) was "
+                 "void: the author spotted a slot at the wing root in the final video, shared by the VLM and the CFD "
+                 "surface → run 7"],
+           ["7", f"this report ({len(ev):,} evaluations): same method on the corrected mesh; {n_slot} RANS runs set "
+                 "aside, calibration designs re-swept, study and acceptance re-run"]],
           [1.2 * cm, 15.8 * cm], "Study runs.")
     para("7.1 Review loop: human and AI", H2)
     para("The study was run by an AI coding agent and reviewed by the author. Several of the most consequential "
@@ -1287,6 +1361,12 @@ def build_pdf(S, figs, data, out_pdf):
              "already in the mass model (every facet is one layer); made visible: layer map, CoM vs a one-layer airplane"],
             ["19 of the top 24 designs unstable after the calibration refit", "agent (stage D output)",
              "stages A/B had been scored with the first calibration → every ranking score recomputed (stages R, B2)"]]
+    if n_slot:
+        rev.append(["a cut along the centre line of the airplane, in the VLM and the CFD view (final video)",
+                    "author (screenshots)",
+                    "root strips of the lattice at constant span coordinate, but the root edge is tilted in the wing frame → "
+                    "wedge-shaped slot, shared by the CFD surface; run 6's champion unstable without it → mesher fixed, "
+                    f"{n_slot} runs superseded, run 7"])
     table(rev, [5.2 * cm, 3.6 * cm, 8.2 * cm], "Review findings and their consequences.", size=7.6)
     para("8 Lessons", H1)
     bullets(["<b>Optimisers find model bugs.</b> Unphysical thrust, missing induced drag on non-planar shapes, near-singular "
@@ -1311,6 +1391,11 @@ def build_pdf(S, figs, data, out_pdf):
                 "from the vortex lattice and silently inherited its flat control surfaces. A one-line diff of two STL files "
                 "(elevator 10° vs 15°) found it. Two models that share geometry code share its bugs; comparing them "
                 "validates the physics, not the geometry."] if n_ff else [])
+            + (["<b>Two models agreeing is not validation if they share an input.</b> The fast model and RANS were both "
+                "built on one panel mesh with a slot at the wing root. They agreed with each other, the RANS acceptance "
+                "passed, and the champion was stable only because of the slot. The author saw it in a video frame; the "
+                "test that would have caught it is one line: the meshed area must equal the geometric area of every "
+                "surface (now a regression test)."] if n_slot else [])
             + (["<b>Test the invariants of your own geometry.</b> Every crease must join two pieces of paper in the "
                 "shaped airplane. A check of exactly that showed torn 3D shapes in most lock and a third of classic designs: "
                 "folds that selected paper by its position on the flat sheet instead of its place in the folded stack, and "
@@ -1318,20 +1403,24 @@ def build_pdf(S, figs, data, out_pdf):
                 "complaint — physical invariants catch what plausible-looking results hide."] if n_torn else [])
             + ["<b>Calibrate with structure, not with capacity.</b> A 20-input Gaussian process never beat 'no correction' "
                "with a few hundred RANS runs; six coefficients chosen from the physics (Cm offset, neutral-point shift and "
-               "lift slope against aspect ratio) did, and they are interpretable: the fast model's neutral point is a few "
-               "percent of the chord too far forward.",
+               "lift slope against aspect ratio) did, and they are interpretable"
+               + (": the fast model's neutral point is a few percent of the chord too far forward." if cal_g else
+                  ". Interpretable also means checkable: after the root-slot fix the neutral-point term lost its "
+                  "significance and the gate switched it off, which pointed at the slot as part of its cause."),
                "<b>When a model changes, re-score everything that ranks.</b> The optimiser had parked its best designs on "
                "the 3 % stability margin of the first calibration; after the refit most of them failed the rule. Scores "
                "from different model versions must never be ranked together.",
                "<b>Keep a human in the loop.</b> Automated checks only test what someone thought of. A reviewer noticing "
                "paper passing through paper in a promo video led to a fold-engine error that affected most designs of one "
-               "family; the agent questioning a CFD result that looked like physics led to 499 runs without elevators. "
-               "Neither side would have found both (Section 7.1)."])
+               "family; the agent questioning a CFD result that looked like physics led to 499 runs without elevators"
+               + ("; the author noticing a thin cut along the centre line of a video frame overturned a champion that "
+                  "had passed every automated check" if n_slot else "")
+               + ". Neither side would have found all of them (Section 7.1)."])
     para("9 Conclusions", H1)
     concl = [f"A complete design–analysis–optimisation–flight-test chain for folded paper airplanes was built and run on one "
              f"workstation: {len(ev):,} one-sheet designs were folded, analysed and flown, and {n_done} valid RANS "
              f"simulations checked the aerodynamics"
-             + (f" ({n_ff + n_torn} more were superseded by the elevator and torn-geometry fixes)." if n_ff or n_torn
+             + (f" ({n_sup} more were superseded by the elevator, torn-geometry and root-slot fixes)." if n_sup
                 else ".")]
     if champ_d and arrow_d:
         concl.append(f"The champion ({FAM_NAME[w['family']]} family, {sheet} sheet) flies {champ_d:.1f} m from the standard "
@@ -1348,11 +1437,16 @@ def build_pdf(S, figs, data, out_pdf):
         concl.append(f"The low-fidelity winner ({FAM_NAME[lw['family']]}) "
                      + (f"flies well on its RANS polar ({lw_scr['distance']:.1f} m) but with a {100 * lw_t['sm']:.0f} % RANS "
                         f"margin misses the stability rule" if lw_scr and lw_t and lw_t["sm"] < 0.03 else
-                        "fails the RANS acceptance")
-                     + ("; no design of its family passed" if not n_fam_ok else "")
+                        f"is stable in RANS ({100 * lw_t['sm']:.0f} % margin) and flies {lw_scr['distance']:.1f} m on its "
+                        f"RANS polar, but the {FAM_NAME[w['family']]} designs fly further on theirs"
+                        if lw_scr and lw_t else "fails the RANS acceptance")
+                     + ("; no design of its family passed" if not n_fam_ok and not (lw_t and lw_t["sm"] >= 0.03) else "")
                      + f". The calibrated low-fidelity model ranked the {FAM_NAME[lw['family']]} and "
-                       f"{FAM_NAME[w['family']]} families close together and RANS decided between them: the low-fidelity "
-                       f"search alone would have crowned a marginally stable airplane.")
+                       f"{FAM_NAME[w['family']]} families close together and RANS decided between them"
+                     + (": the low-fidelity search alone would have crowned a marginally stable airplane."
+                        if lw_t is None or lw_t["sm"] < 0.03 else
+                        f": the fast model underrates the {FAM_NAME[w['family']]} family, whose RANS polars fly better than "
+                        "its low-fidelity tables."))
     wq = cm_story(acc).get("wide") if accepted else None
     if wq and wq["rising"] == wq["n"]:
         concl.append(f"Straight wide wings do not work as unweighted paper gliders: in RANS all {wq['n']} checked designs "
@@ -1366,6 +1460,12 @@ def build_pdf(S, figs, data, out_pdf):
     open_ = [t for t, g1 in zip(["ΔCX", "ΔCY", "ΔCZ", "ΔCl", "ΔCm", "ΔCn"], g_) if g1]
     cal_ = D.get("calib") or {}
     concl += [("The vortex-lattice model with modal aeroelasticity predicts lift and drag well (VLM drag is conservative). "
+               "On the corrected (slot-free) surfaces its pitching moment needs no systematic correction: the calibrated "
+               f"Cm beats the uncorrected one by only {100 * (1 - cal_['cv']['Cm_corr'] / cal_['cv']['Cm_none']):.0f} % "
+               f"for unseen designs (RMS {cal_['cv']['Cm_corr']:.4f}), so only the lift part of the calibration is used. "
+               "The remaining Cm scatter is comparable with the static margins designed for, so RANS acceptance stays "
+               "necessary." if cal_ and not cal_["cv"]["gate_Cm"] else
+               "The vortex-lattice model with modal aeroelasticity predicts lift and drag well (VLM drag is conservative). "
                "Its pitching-moment error is structured: the neutral point lies "
                + (f"{100 * cal_['np_shift']:.0f} % " if cal_ else "a few percent ")
                + "of the chord too far forward, and a six-coefficient calibration removes part of it"
