@@ -234,6 +234,19 @@ check `data/logs/train_loop_3.log` and the Train page.
   `<promo>/linkedin_cfd_reel/variants/`, captions.md). Q-criterion falls ~30x beyond 0.3 m (mesh), so two iso levels
   (3 solid, 0.45 glass). Paper Cp per side: baffle patch normals point out of the fluid -> offset each side by
   -0.3 mm * normal. Pressure slices use cell data (point averaging across the baffle smears the jump).
+* **Structural model review (2026-11-30, colleague; branch `structural-model`, docs/STRUCTURE_REVIEW.md):**
+  v1 (studies 1-7) glues coincident layers with vertex->flat-triangle 3D ties (locks: 2.6-5.9 D, mesh dependent),
+  softens the membrane x0.01 (folded sections ~90x too soft) and multiplies D (and crease stiffness) by 10.
+  v2 = full membrane, measured D, layers at physical offsets (`structure/layers.py`, stack heights per coplanar
+  group) with frictionless normal contact on a quadratic LS fit of the facing layer (non-dimensional coords - in
+  metres the fit silently fell back to a plane and locked at 233 D); v2b = bonded (contact_factor 1000). Select with
+  `PaperShell(model=)` / env `PAPERFOLD_STRUCTURE`; **default still v1** (the author decides after measurements).
+  Table cache keys carry the model (v1 unchanged), CFD runs record `extra.structure`, env `PAPERFOLD_DB` /
+  `PAPERFOLD_CFD_DIR` isolate experiments (v2 / v2b RANS of 591 + 463 live in `data/struct_dev/paperfold_v2*.db`).
+  Result: with measured stiffness the champion has no stable RANS trim (v2 and v2b); the +64 % headline depends on
+  v1's factor 10. Bench-test predictions: `scripts/struct_test_prediction.py`. Modal model with 12 modes matches the
+  full-K coupled static solution within ~3 % (also for v2). Diagnostics on a linear modal U must use quadratic
+  energies (Green strain of a linear rotation is spurious stretching). Review videos: `struct_review_videos.py`.
 * **Final soundtrack (chosen by the author, 2026-11-28):** `01_full_workflow_v2_B` → `05_short_clips_and_reels_B` →
   `02_ultimate_study_A`, `--switch-chapters 4,8 --xfade 4` (tracks in `<promo>/soundtracks/`), output
   `<promo>/final/paperfold_final_music.mp4`. Run 7's video (409 s, slot slides) needs `--switch 123.6,286.5`: track 2 is

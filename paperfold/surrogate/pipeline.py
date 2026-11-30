@@ -28,11 +28,11 @@ from ..aero.vlm import RHO, VLM, FlowCondition
 from ..cfd import openfoam as of
 from ..flight.aerotable import body_coeffs
 from ..geometry.designs import PARAM_SPACE, PRESETS, build, default_params
-from ..model import PaperPlane
+from ..model import structure_model, PaperPlane
 from . import db
 from .models import FEATURES, PARAM_KEYS, TARGETS, cross_validate, encode, encode_for, make, mirror
 
-CFD_DIR = db.DATA / "cfd"
+CFD_DIR = Path(__import__("os").environ.get("PAPERFOLD_CFD_DIR") or db.DATA / "cfd")   # override: isolated runs
 MODEL_DIR = db.DATA / "models"
 
 # parameters held fixed during training (cosmetic / not aerodynamically independent)
@@ -211,7 +211,8 @@ def execute_run(run_id: int, settings: of.CFDSettings | None = None) -> dict:
     ms = of.mesh_stats(d)
     db.update_run(run_id, status="done", seconds=res["seconds"], cells=ms.get("cells"),
                   cfd={k: (float(v) if v is not None else None) for k, v in coeffs.items()},
-                  extra={"mesh_ok": ms.get("mesh_ok"), "flap_geometry": 1, "root_edges": 1})
+                  extra={"mesh_ok": ms.get("mesh_ok"), "flap_geometry": 1, "root_edges": 1,
+                         "structure": structure_model()})
     return {"ok": True, "coeffs": coeffs, "seconds": res["seconds"]}
 
 

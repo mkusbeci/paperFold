@@ -11,10 +11,16 @@ Model (on the conforming multi-layer sheet mesh, ``SheetMesh``):
 * **Creases** - edges on fold lines use a hinge of stiffness kappa |e| with
   kappa = D / L*, L* (``crease_length``) ~ 10 mm for copy paper.  theta0 is
   the folded rest angle, so creases spring back towards their folded state.
-* **Layer ties** - paper layers lying on top of each other (flaps, the two
-  keel halves...) are held together by friction/crease locking in reality;
-  they are tied with penalty springs to the nearest triangle of the other
-  layer.  Stacked layers therefore bend with ~n*D (unbonded plates).
+* **Layers** (``layers``) - paper layers lying on top of each other (flaps,
+  the two keel halves...):
+  - ``"ties"`` (model v1): coincident layers, every vertex tied in 3D to the
+    nearest flat triangle of the other layer.  Locks on non-matching meshes
+    (mesh-dependent 2.6-5.9 D for a two-layer stack, scripts/struct_bench.py);
+  - ``"contact"`` (model v2): layers at their physical stacking offsets
+    (``offsets=True``), frictionless closed contact in the normal direction
+    against a quadratic fit of the facing layer (no locking, layers slide);
+  - ``"bonded"``: contact plus tangential coupling (laminate, upper bound).
+  See ``paperfold.structure.layers``.
 * **Boundary conditions** - the keel is clamped and *inertia relief* is
   applied: every node carries -m_i * F_aero/M so loads are self-balanced,
   which is exactly the free-flight situation in a steady glide.
@@ -33,7 +39,7 @@ import torch
 from scipy.spatial import cKDTree
 from torch.func import hessian, vmap, grad
 
-from ..model import PAPER_DEFAULTS, PaperPlane
+from ..model import PAPER_DEFAULTS, STRUCTURE_MODELS, PaperPlane, structure_model
 
 torch.set_default_dtype(torch.float64)
 
@@ -95,13 +101,29 @@ class ShellResult:
 class PaperShell:
     def __init__(self, plane: PaperPlane, E: float | None = None, nu: float | None = None,
                  crease_length: float | None = None, tie_tol: float = 1.2e-3, k_tie: float = 5e3,
-                 device: str = "cpu", max_step: float = 5e-3, membrane_factor: float = 0.01,
-                 bending_factor: float | None = None):
+                 device: str = "cpu", max_step: float = 5e-3, membrane_factor: float | None = None,
+                 bending_factor: float | None = None, layers: str | None = None, offsets: bool | None = None,
+                 contact_factor: float | None = None, model: str | None = None):
+        # named structural model (model.STRUCTURE_MODELS); explicit keyword arguments override it
+        self.model_name = model or structure_model()
+        pre = dict(STRUCTURE_MODELS[self.model_name])
+        membrane_factor = pre.get("membrane_factor", 0.01) if membrane_factor is None else membrane_factor
+        bending_factor = pre.get("bending_factor") if bending_factor is None else bending_factor
+        layers = pre.get("layers", "ties") if layers is None else layers
+        offsets = pre.get("offsets", False) if offsets is None else offsets
+        contact_factor = pre.get("contact_factor", 30.0) if contact_factor is None else contact_factor
         self.plane = plane
         m = plane.mesh
         self.X0 = m.V3.copy()
         self.F = m.F
         self.n = len(self.X0)
+        self.layers, self.offsets = layers, offsets
+        self.stack = None
+        if offsets or layers != "ties":
+            from .layers import stack_info
+            self.stack = stack_info(plane)
+            if offsets:
+                self.X0 = self.X0 + self.stack["vert_offset"] * plane.thickness
         self.E = E or PAPER_DEFAULTS["E"]
         self.nu = nu or PAPER_DEFAULTS["nu"]
         self.t = plane.thickness
@@ -135,8 +157,16 @@ class PaperShell:
         self.mu = self.E / (2 * (1 + self.nu)) * self.t * membrane_factor
         # hinges
         self._build_hinges()
-        # ties
-        self._build_ties(tie_tol, k_tie)
+        # layer coupling
+        self.G = None
+        if layers == "ties":
+            self._build_ties(tie_tol, k_tie)
+        else:
+            self.ties = np.zeros((0, 4), int)
+            self.tie_w = np.zeros((0, 3))
+            self.tie_d0 = np.zeros((0, 3))
+            self.k_tie = k_tie
+            self._build_contacts(tie_tol, contact_factor, bonded=(layers == "bonded"))
         # lumped masses
         rho_a = plane.gsm * 1e-3
         a = self.X0[self.F[:, 1]] - self.X0[self.F[:, 0]]
@@ -208,6 +238,24 @@ class PaperShell:
         self.tie_d0 = (X[T[:, 0]] - (self.tie_w[:, :, None] * X[T[:, 1:]]).sum(1)) if len(T) else np.zeros((0, 3))
         self.k_tie = k_tie
 
+    def _build_contacts(self, tol, factor, bonded):
+        from .layers import build_contacts, contact_matrix
+        X, F = self.X0, self.F
+        el = np.linalg.norm(X[F[:, [1, 2, 0]]] - X[F], axis=2)
+        self.h_mesh = float(np.median(el))
+        v, nb, w, nrm, d0 = build_contacts(X, F, self.stack["tri_key"], tol, self.h_mesh)
+        self.contacts = dict(v=v, nb=nb, w=w, n=nrm, d0=d0)
+        self.G = contact_matrix(v, nb, w, nrm, self.n, bonded)
+        # penalty: stiff against the local bending stiffness of one layer (D / h^2), not a material property
+        self.k_contact = factor * self.D / self.h_mesh ** 2
+        self.KG = (self.G.T @ self.G).tocsc() * self.k_contact
+
+    def contact_gaps(self, U):
+        """Normal gap of every contact for a displacement field U (n,3): > 0 opening (layers separate)."""
+        if self.G is None:
+            return np.zeros(0)
+        return self.G @ U.ravel()
+
     def _keel_nodes(self):
         """Clamp the keel: nodes of triangles lying in the symmetry plane (|n_y| > 0.95, |y| small)."""
         X, F = self.X0, self.F
@@ -264,6 +312,11 @@ class PaperShell:
             E = E + vmap(ft)(xt, w, d0).sum()
             gt = vmap(grad(ft))(xt, w, d0).reshape(len(self.ties), -1)
             np.add.at(g, self._dofs[2].ravel(), gt.cpu().numpy().ravel())
+        if self.G is not None:
+            du = (X - self.X0).ravel()
+            gc = self.KG @ du
+            E = E + 0.5 * float(du @ gc)
+            g = g + gc
         if not need_hess:
             return float(E), g, None
         Hm = vmap(hessian(fm))(xm, Dinv, A).reshape(len(self.mem_idx), 9, 9)
@@ -273,6 +326,8 @@ class PaperShell:
             Ht = vmap(hessian(ft))(xt, w, d0).reshape(len(self.ties), 12, 12)
             data.append(Ht.cpu().numpy().ravel())
         H = sp.coo_matrix((np.concatenate(data), (self._rows, self._cols)), shape=(3 * self.n, 3 * self.n)).tocsc()
+        if self.G is not None:
+            H = H + self.KG
         return float(E), g, H
 
     # ------------------------------------------------------------------ solve

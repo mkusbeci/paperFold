@@ -1,5 +1,18 @@
 # Structure and static aeroelasticity
 
+> **Structural models v1 / v2 / v2b (review 2026-11-30, branch `structural-model`).** A colleague's review found
+> that the original model (v1, below) glues stacked layers together and softens the membrane ×0.01. Both were
+> confirmed with analytic benchmarks (`scripts/struct_bench.py`) and a new model was built; the choice is
+> `PaperShell(model=...)` / `PAPERFOLD_STRUCTURE`, presets in `model.STRUCTURE_MODELS`, **default still v1**.
+> Full assessment, validation and the comparison with the study results: [STRUCTURE_REVIEW.md](STRUCTURE_REVIEW.md).
+>
+> | | v1 (studies 1-7) | v2 | v2b |
+> |---|---|---|---|
+> | membrane | ×0.01 | full E·t | full |
+> | bending D | ×10 (calibrated) | measured (E t³/12(1-ν²)) | measured |
+> | creases | κ = 10·D/L* | κ = D/L* ≈ 0.046 N/rad (measured paper creases ≈ 0.047) | same |
+> | stacked layers | coincident, vertex→flat-triangle 3D ties (locks: 2.6-5.9 D, mesh dependent) | physical offsets, frictionless normal contact on a quadratic fit of the facing layer | offsets, bonded (no slip) |
+
 ## Discrete shell (`structure/shell.py`)
 
 On the multi-layer `SheetMesh` (every physical layer):
@@ -20,7 +33,9 @@ scipy sparse matrix; Newton with a 5 mm trust region and energy line search.
 `PAPER_DEFAULTS` (model.py): E = 5 GPa, ν = 0.3, t = gsm·0.1 mm/80, **`bending_factor` = 10**.
 With independent layers (factor 1) the classic dart becomes statically unstable (static margin −14 %) and
 deflects centimetres, contradicting flight tests and rigid replicas (Ng et al.). Pressed creases and
-friction-locked stacks behave partly like a laminate (bending ∝ n³ instead of n). Factor 10 → stable dart
+friction-locked stacks behave partly like a laminate (bending ∝ n³ instead of n). [2026-11-30: this calibration was
+made with the aero model of 2026-11-26, before the elevator-geometry and centre-line-slot bugs were fixed; it
+also compensates the ×0.01 membrane. See STRUCTURE_REVIEW.md.] Factor 10 → stable dart
 (SM ≈ +4 %), first wing mode ≈ 24 Hz, deflections of a few mm at glide. **This is the main structural
 uncertainty — calibrate with real measurements (wing tip deflection under a known load, tap test
 frequency) when available.**

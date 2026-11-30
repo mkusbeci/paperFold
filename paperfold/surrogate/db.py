@@ -20,7 +20,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
-DB_PATH = DATA / "paperfold.db"
+# PAPERFOLD_DB: use another database file (e.g. an isolated copy for structural-model experiments)
+DB_PATH = Path(__import__("os").environ.get("PAPERFOLD_DB") or DATA / "paperfold.db")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS designs (

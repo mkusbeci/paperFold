@@ -275,6 +275,9 @@ def get_table(params: dict, use_surrogate: bool = True, progress=None):
     cal = load_active()
     model, info = None, None
     mid = f"c{cal['version']}" if cal else "c0"
+    from ..model import structure_model
+    if structure_model() != "v1":            # v1 keys unchanged: existing cached tables stay valid
+        mid += f"_s{structure_model()}"
     key = pkey(p, mid)
     TABLE_DIR.mkdir(parents=True, exist_ok=True)
     path = TABLE_DIR / f"{key}.npz"

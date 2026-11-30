@@ -29,7 +29,30 @@ PAPER_DEFAULTS = {
     # aluminium replicas match).  Pressed creases and friction-locked layer stacks act partly as a
     # laminate; a factor of 10 gives a stable dart (SM +4 %, first wing mode ~24 Hz).
     "bending_factor": 10.0,
+    # structural model used when nothing else is requested (env PAPERFOLD_STRUCTURE overrides): see STRUCTURE_MODELS
+    "structure": "v1",
 }
+
+# Structural models (paperfold.structure.shell.PaperShell keyword sets).
+# v1 (2026-11-26, used by studies 1-7): membrane softened x0.01 for Newton convergence, coincident layers tied in 3D
+#     to the facing flat triangles (locks: mesh-dependent stack stiffness), bending_factor 10 calibrated on the dart.
+# v2 (2026-11-30, colleague review): full membrane (the modal model is linear - no Newton iteration to protect),
+#     layers at their physical stacking offsets with frictionless normal contact against a quadratic fit of the
+#     facing layer (scripts/struct_bench.py: matches plate, V-section and folded-strip analytics), measured paper
+#     bending stiffness (bending_factor 1).
+STRUCTURE_MODELS = {
+    "v1": {"membrane_factor": 0.01, "bending_factor": 10.0, "layers": "ties", "offsets": False},
+    "v2": {"membrane_factor": 1.0, "bending_factor": 1.0, "layers": "contact", "offsets": True,
+           "contact_factor": 30.0},
+    # v2 with layers that cannot slip (friction-locked stacks): the upper bound of the interlayer coupling
+    "v2b": {"membrane_factor": 1.0, "bending_factor": 1.0, "layers": "bonded", "offsets": True,
+            "contact_factor": 1000.0},
+}
+
+
+def structure_model() -> str:
+    import os
+    return os.environ.get("PAPERFOLD_STRUCTURE") or PAPER_DEFAULTS["structure"]
 
 
 @dataclass
