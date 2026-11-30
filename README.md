@@ -4,11 +4,18 @@ Paper airplane **design → folding → aerodynamics & aeroelastics → CFD-trai
 all from a single sheet of A4 paper (≤ 3 cuts, no glue).
 
 ```
-uv sync --extra dev          # Python 3.12 env (torch CUDA 12.6, PyVista, Flask, ...)
-uv run paperfold-gui         # web GUI on http://127.0.0.1:5000
-uv run pytest -q             # regression tests (~30 s, no OpenFOAM needed)
-uv run python scripts/train_loop.py --presets --lhs 12 --per-design 3 --rounds 2 --al 8   # CFD + surrogate loop
+uv sync --extra dev --extra report   # Python 3.12 env (torch CUDA 12.6, PyVista, Flask, ReportLab, ...)
+uv run paperfold-gui                 # web GUI on http://127.0.0.1:5000
+uv run pytest -q                     # regression tests (~30 s, no OpenFOAM needed)
+uv run python -m paperfold.export --preset champion -o champion.pdf     # printable fold template (1:1)
+uv run python examples/05_optimise.py --family lock                     # optimise a design (~4 min)
+uv run python -m paperfold.study --no-cfd --size 0.05 --hours 1 --out data/study_quick   # short study, no CFD
 ```
+
+**New here? Start with the [user guide](docs/USER_GUIDE.md) and the [tutorials](docs/tutorials/README.md)**
+(create, analyse, fly, score and optimise designs; write your own fold sequence; RANS CFD). The study report (PDF)
+is attached to the [v1.0 release](https://github.com/mkusbeci/paperFold/releases/tag/v1.0); the champion of the
+study is the preset `champion` (a Nakamura lock, 16.2 m vs 9.9 m for the classic arrow, both on their own RANS data).
 
 ## What it does
 
@@ -26,10 +33,12 @@ uv run python scripts/train_loop.py --presets --lhs 12 --per-design 3 --rounds 2
 * VLM: rectangular AR 6 CLα = 4.25/rad, induced drag within 1 % of CL²/πAR; AR 1 delta CLα = 1.36/rad + Polhamus vortex lift.
 * Dart at α = 10°, V = 5 m/s: VLM CL 0.174 / CD 0.037, RANS CL 0.217 / CD 0.040 (flight test CL ≈ 0.17, CD ≈ 0.04).
 * Shell: cantilever strip within 1 % of beam theory, mesh converged.
-* Arrow preset trims at α ≈ 9°, CL ≈ 0.16 and glides ~11 m from 1.8 m at 6 m/s (L/D ≈ 4–6).
+* Arrow preset (elevator 4°, run-7 calibrated tables) trims at α ≈ 6.5°, CL ≈ 0.12 at 5 m/s (L/D ≈ 4.6).
 
 ## Documentation
 
+* [docs/USER_GUIDE.md](docs/USER_GUIDE.md) – **user guide**: install, concepts, GUI, command-line cheat sheet
+* [docs/tutorials/](docs/tutorials/README.md) – **tutorials 1–7** with runnable scripts in [examples/](examples)
 * [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) – modules, data flow, frames, file layout
 * [docs/FOLDING.md](docs/FOLDING.md) – fold engine, kinematics, sheet mesh, design family
 * [docs/AERO.md](docs/AERO.md) – envelope surfaces, VLM, suction analogy, friction, coefficients

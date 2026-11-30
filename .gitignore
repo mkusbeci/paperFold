@@ -11,3 +11,4 @@ data/*.npz
 data/paperfold.db
 .pytest_cache/
 initial_library/
+examples/output/

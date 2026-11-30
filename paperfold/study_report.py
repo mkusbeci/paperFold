@@ -22,7 +22,8 @@ def _plt():
 
 
 def _score_text(study) -> str:
-    if study.state.get("score", "v1") == "v1":
+    from .study import SCORE
+    if study.state.get("score", SCORE) == "v1":
         return "0.6 mean distance + 0.4 worst distance"
     return "0.45 mean + 0.25 worst + 0.30 gust distance"
 
@@ -123,8 +124,9 @@ def write_report(study, make_video: bool = True) -> Path:
              f"{sum(1 for e in ev if e.get('valid'))} valid designs.", "",
              f"Score = {_score_text(study)}; three standard throws from 1.8 m "
              "(6.5 m/s at 3°, 5 m/s at 0°, 8 m/s at 6°), gusts: σ = 0.4 m/s, 3 realisations. Low-fidelity physics (elastic VLM + 6-DOF); "
-             "hall-of-fame designs verified with RANS; final ranking with the quality-gated surrogate correction "
-             "and gust robustness (σ = 0.4 m/s)." + (
+             + ("no RANS verification in this study (--no-cfd); " if getattr(study, "no_cfd", False) else
+                "hall-of-fame designs verified with RANS; ")
+             + "final ranking with gust robustness (σ = 0.4 m/s)." + (
                  f" Scores ranked with the final RANS calibration {fc} (stages R/B2/D re-scored the designs found "
                  "with earlier calibrations)." if fc else ""), "", "## Families", "",
              "| family | evaluated | valid | best score | best distance |", "|---|---|---|---|---|"]
@@ -167,7 +169,8 @@ def write_report(study, make_video: bool = True) -> Path:
             designs = [("arrow (preset)", dict(default_params(), **PRESETS["arrow"]), "#ff6b6b")] + \
                       [(f"#{k + 1} {e['family']}", e["params"], cols[k]) for k, e in enumerate(hof[:4])]
             v = Video(promo / f"paperfold_ultimate_study_{int(time.time())}.mp4", 30)
-            v.add(card("The ultimate paper airplane", f"{len(ev)} designs explored · 3 families · RANS-verified"), 90)
+            v.add(card("The ultimate paper airplane", f"{len(ev)} designs explored · 3 families"
+                       + ("" if getattr(study, "no_cfd", False) else " · RANS-verified")), 90)
             w2.lineup(v, [(n, p, c) for n, p, c in designs], 7.0, "Hall of fame vs the arrow preset", "dots: centre of gravity")
             w2.chapter_flight(v, designs, LAUNCH, slow=0.5)
             v.close()

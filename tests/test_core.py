@@ -248,3 +248,27 @@ def test_lattice_covers_surfaces(name):
     # the wings meet at the centre line without overlapping: the solution must not depend on the vortex core
     cl = [VLM(lat, ref_point=plane.cg, core=c).solve(FlowCondition(V=5, alpha=6)).CL for c in (2e-4, 2e-3)]
     assert cl[0] == pytest.approx(cl[1], abs=0.01)
+
+
+def test_export_template(tmp_path):
+    """Printable template: 2-page PDF (crease pattern at 1:1 + instructions) and the parameter JSON."""
+    import json
+    from paperfold.export import design_sheet, export_template
+    s = design_sheet("nakamura")
+    assert {c["mv"] for c in s["creases"]} == {"valley", "mountain"}
+    assert s["n_cuts"] == 2 and s["cuts"] and not s["warnings"] and not s["torn"]
+    assert (s["w"], s["h"]) == (0.21, 0.297)
+    pdf = export_template("arrow", tmp_path / "arrow.pdf")
+    data = pdf.read_bytes()
+    import re
+    assert data.startswith(b"%PDF") and len(re.findall(rb"/Type\s*/Page[^s]", data)) == 2
+    assert json.loads((tmp_path / "arrow.json").read_text())["elevator"] == PRESETS["arrow"]["elevator"]
+
+
+def test_calibration_default(monkeypatch, tmp_path):
+    """Without data/models/calib.json (fresh clone) the calibration shipped with the package is used."""
+    from paperfold.surrogate import calib
+    monkeypatch.setattr(calib, "_path", lambda: tmp_path / "missing.json")
+    rec = calib.load_active()
+    assert rec is not None and rec["version"] == "0ed60d2d"
+    assert not any(rec["Cm"]) and any(rec["CL"])            # run 7: Cm gate closed, CL gate open

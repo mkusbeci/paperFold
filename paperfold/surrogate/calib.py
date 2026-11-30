@@ -112,9 +112,18 @@ def refit(save: bool = True) -> dict:
     return rec
 
 
+DEFAULT = Path(__file__).with_name("calib_default.json")   # fit of the published study (run 7, 54 designs)
+
+
 def load_active() -> dict | None:
-    """Calibration to apply (coefficients of failed gates zeroed) or None."""
+    """Calibration to apply (coefficients of failed gates zeroed) or None.
+
+    Uses data/models/calib.json (written by ``refit`` from this machine's RANS runs); without it - e.g. a fresh
+    clone without the data folder - the calibration shipped with the package (``calib_default.json``, the fit of
+    the published study) is used, so the aero tables match the study report."""
     p = _path()
+    if not p.exists():
+        p = DEFAULT
     if not p.exists():
         return None
     rec = json.loads(p.read_text())

@@ -53,14 +53,17 @@ PRESETS = {
     # classic schoolyard dart, flat (needs up-elevator to glide: trims at CL~0 without it)
     "dart": dict(nose_angle1=45.0, nose_angle2=22.5, nose_drop=0.0, keel_nose=0.012, keel_tail=0.028,
                  dihedral=5.0, winglet=0.0, elevator=0.0),
-    # dart with elevator slits, trimmed for a ~5 m/s glide (elastic VLM, scripts/tune_presets.py)
+    # dart with elevator slits, trimmed for a ~5 m/s glide (calibrated tables, scripts/tune_presets_calibrated.py;
+    # 1 deg: valid in the study (margin 3.8 %, 9.2 m mean); >= 2 deg the margin drops below 3 %)
     "dart_elevator": dict(nose_angle1=45.0, nose_angle2=22.5, nose_drop=0.0, keel_nose=0.012, keel_tail=0.028,
-                          dihedral=5.0, winglet=0.0, elevator=8.0),
-    # blunt tip, trims at alpha~9 deg, CL~0.16 (cf. Ng et al. 2009 flight tests: CL~0.17, L/D~5)
+                          dihedral=5.0, winglet=0.0, elevator=1.0),
+    # blunt tip; on the run-7 calibrated tables it trims at alpha ~6 deg with a 4.6 % margin at 5 m/s (glide
+    # ~5.4 m/s), but its margin at 6.5 m/s stays below 3 % for every elevator angle, so the study's stability rule
+    # rejects it (the report's arrow reference is flown on its own RANS polar instead)
     "arrow": dict(nose_angle1=45.0, nose_angle2=22.5, nose_drop=0.035, keel_nose=0.015, keel_tail=0.025,
-                  dihedral=6.0, winglet=0.0, elevator=12.0),
+                  dihedral=6.0, winglet=0.0, elevator=4.0),
     "winglet_dart": dict(nose_angle1=40.0, nose_angle2=20.0, nose_drop=0.02, keel_nose=0.012, keel_tail=0.03,
-                         dihedral=3.0, winglet=0.015, elevator=10.0),
+                         dihedral=3.0, winglet=0.015, elevator=4.0),
     # wide blunt glider: CG behind the neutral point -> statically UNSTABLE (teaching example;
     # real blunt gliders hide more paper in the nose than this fold family allows)
     "glider": dict(nose_angle1=45.0, nose_angle2=22.5, nose_drop=0.07, keel_nose=0.010, keel_tail=0.015,

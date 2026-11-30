@@ -203,6 +203,18 @@ check `data/logs/train_loop_3.log` and the Train page.
   arrow (463 = preset 4 on the fixed mesh) 9.9 m, score 8.61 -> +64 %. All 4 finalists are locks at the 15 deg limit
   (kept; noted in the report). The fast model ranked classic first (579, 7 % RANS margin, 14.9 m on its polar).
   Review checks: `<promo>/checks`, archived in `<promo>/archive/human_in_the_loop` (never delete the archive).
+* **User docs and tutorials (2026-11-30):** `docs/USER_GUIDE.md`, `docs/tutorials/01-07` with runnable
+  `examples/01-07_*.py` (outputs in `examples/output/`, git-ignored; images copied to `docs/img/`). New:
+  `paperfold/export.py` (`python -m paperfold.export`: true-scale crease-pattern PDF + instructions; accepts presets,
+  param dicts/JSON, hall_of_fame.json lists, or a `Design`), study options `--no-cfd` / `--size` (Study(no_cfd, size),
+  time reserves scale with `--hours`), `surrogate/calib_default.json` (= run-7 calibration 0ed60d2d, used when
+  data/models/calib.json is missing, e.g. a fresh clone), family presets `champion` (= design 591), GUI family
+  selector (`/api/meta` `families`), docs route for `docs/tutorials/*` and `docs/img/*`, numpy-safe JSON in the GUI
+  (the Flight page was broken by a numpy bool). Presets retuned on the run-7 calibration (arrow 12 -> 4 deg,
+  winglet_dart 10 -> 4, dart_elevator 8 -> 1): with the Cm gate closed the old elevators gave no stable trim; the arrow
+  preset still fails the 6.5 m/s margin (documented), `nakamura`/`glider`/`wide_glider` have no stable trim (teaching
+  examples). Tutorial 7 added design 595 ("tutorial_my_dart", 2 RANS runs, batch 'tutorial') to the real DB.
+  Release v1.0 (study PDF) created via the GitHub API with the git credential (no gh CLI installed).
 * **Final soundtrack (chosen by the author, 2026-11-28):** `01_full_workflow_v2_B` → `05_short_clips_and_reels_B` →
   `02_ultimate_study_A`, `--switch-chapters 4,8 --xfade 4` (tracks in `<promo>/soundtracks/`), output
   `<promo>/final/paperfold_final_music.mp4`. Run 7's video (409 s, slot slides) needs `--switch 123.6,286.5`: track 2 is

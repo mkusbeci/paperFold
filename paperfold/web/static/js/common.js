@@ -39,8 +39,23 @@ export const fmt = (x, n = 3) => (x === null || x === undefined || Number.isNaN(
 export async function paramForm(container, params, onChange) {
   const m = await meta();
   container.innerHTML = "";
-  const vals = { ...Object.fromEntries(Object.entries(m.param_space).map(([k, v]) => [k, v.default])), ...(params || {}) };
-  for (const [k, s] of Object.entries(m.param_space)) {
+  const family = (params && params.family) || "classic";
+  const space = (m.families && m.families[family]) || m.param_space;
+  const vals = { ...Object.fromEntries(Object.entries(space).map(([k, v]) => [k, v.default])), ...(params || {}), family };
+  if (m.families) {            // fold family: classic (dart / arrow), lock (Nakamura lock), wide (straight wing)
+    const div = document.createElement("div");
+    div.className = "param";
+    div.innerHTML = `<div class="lbl" title="fold family: how the nose / leading edge is made"><span>family</span></div>
+      <select>${Object.keys(m.families).map(f => `<option ${f === family ? "selected" : ""}>${f}</option>`).join("")}</select>`;
+    div.querySelector("select").addEventListener("change", async (ev) => {
+      const f = ev.target.value;
+      const defaults = Object.fromEntries(Object.entries(m.families[f]).map(([k, v]) => [k, v.default]));
+      const get = await paramForm(container, { ...defaults, family: f }, onChange);
+      onChange && onChange(get());
+    });
+    container.appendChild(div);
+  }
+  for (const [k, s] of Object.entries(space)) {
     const div = document.createElement("div");
     div.className = "param";
     const scale = s.unit === "m" ? 1000 : 1;
@@ -55,7 +70,8 @@ export async function paramForm(container, params, onChange) {
     inp.addEventListener("change", () => onChange && onChange({ ...vals }));
     container.appendChild(div);
   }
-  return () => ({ ...vals });
+  container._get = () => ({ ...vals });          // the family selector re-renders the form: always the latest values
+  return () => container._get();
 }
 
 // ------------------------------------------------------------------ tiny chart library (canvas)

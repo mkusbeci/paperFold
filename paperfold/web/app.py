@@ -23,6 +23,19 @@ from . import services as sv
 ROOT = Path(__file__).resolve().parents[2]
 app = Flask(__name__, static_folder="static", template_folder="templates")
 app.json.sort_keys = False
+_json_default = app.json.default
+
+
+def _np_default(o):
+    """numpy scalars / arrays in results (e.g. the flight energy audit's np.bool_) -> plain JSON types."""
+    if isinstance(o, np.generic):
+        return o.item()
+    if isinstance(o, np.ndarray):
+        return o.tolist()
+    return _json_default(o)
+
+
+app.json.default = _np_default
 
 
 def ok(data=None, **kw):
@@ -68,14 +81,21 @@ def page_flight():
     return render_template("flight.html", page="flight")
 
 
+@app.route("/docs/img/<path:fname>")
+def docs_img(fname: str):
+    from flask import send_from_directory
+    return send_from_directory(ROOT / "docs" / "img", fname)
+
+
 @app.route("/docs")
-@app.route("/docs/<name>")
+@app.route("/docs/<path:name>")
 def page_docs(name: str = "README"):
     import markdown
     docs_dir = ROOT / "docs"
-    files = sorted(p.stem for p in docs_dir.glob("*.md"))
-    path = docs_dir / f"{name}.md" if name != "README" else ROOT / "README.md"
-    if not path.exists():
+    files = sorted(p.stem for p in docs_dir.glob("*.md")) +         sorted(f"tutorials/{p.stem}" for p in (docs_dir / "tutorials").glob("*.md"))
+    name = name.removesuffix(".md")
+    path = (docs_dir / f"{name}.md").resolve() if name != "README" else ROOT / "README.md"
+    if not path.exists() or docs_dir.resolve() not in path.parents and path != ROOT / "README.md":
         abort(404)
     html = markdown.markdown(path.read_text(encoding="utf-8"), extensions=["tables", "fenced_code", "toc"])
     return render_template("docs.html", page="docs", html=html, files=files, current=name)
@@ -84,9 +104,14 @@ def page_docs(name: str = "README"):
 # --------------------------------------------------------------------------- api: meta
 @app.get("/api/meta")
 def api_meta():
-    return ok({"param_space": {k: {"min": v[0], "max": v[1], "default": v[2], "unit": v[3], "desc": v[4]}
-                               for k, v in PARAM_SPACE.items()},
-               "presets": {k: dict(default_params(), **v) for k, v in PRESETS.items()}})
+    from ..geometry.families import FAMILIES, FAMILY_PRESETS, family_space
+    sp = lambda space: {k: {"min": v[0], "max": v[1], "default": v[2], "unit": v[3], "desc": v[4]}  # noqa: E731
+                        for k, v in space.items()}
+    presets = {k: dict(default_params(), **v, family="classic") for k, v in PRESETS.items()}
+    presets.update({k: sv.full_params(v) | {"family": v["family"]} for k, v in FAMILY_PRESETS.items()})
+    return ok({"param_space": sp(PARAM_SPACE),                                  # classic (older clients)
+               "families": {f: sp(PARAM_SPACE if f == "classic" else family_space(f)) for f in FAMILIES},
+               "presets": presets})
 
 
 @app.get("/api/status")

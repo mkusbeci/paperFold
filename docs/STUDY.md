@@ -6,6 +6,12 @@ Long-running, resumable study:
 uv run python -m paperfold.study --hours 20 --workers 8 --out data/study_run7 --score v2 --seed-from data/study_run6
 ```
 
+Options: `--hours` (time budget; stages A/B stop early to leave time for the rest), `--workers`, `--out`,
+`--score v1|v2`, `--seed-from <earlier study>`, `--no-stability`, **`--no-cfd`** (skip stage C – RANS verification,
+active learning and calibration refit – for machines without OpenFOAM; the calibration stays as it is) and
+**`--size`** (scales the number of designs of stages A, B, R and B2; e.g. `--size 0.05 --hours 1` is a ~15-min
+tutorial run). See [tutorials/05_optimise.md](tutorials/05_optimise.md).
+
 State: `<out>/state.json`, every evaluation: `<out>/evals.jsonl`, log: `<out>/study.log`,
 report: `<out>/report/` (copied with a comparative flight video to `<promo>/<out folder name>/`).
 Re-running the same command resumes at the recorded stage. `--seed-from` adds the 15 best designs per family

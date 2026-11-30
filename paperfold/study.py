@@ -208,9 +208,12 @@ def _worker(args):
 
 # --------------------------------------------------------------------------- bookkeeping
 class Study:
-    def __init__(self, workers: int = 4, hours: float = 22.0):
+    def __init__(self, workers: int = 4, hours: float = 22.0, no_cfd: bool = False, size: float = 1.0):
         OUT.mkdir(parents=True, exist_ok=True)
         self.workers = workers
+        self.hours = hours
+        self.no_cfd = no_cfd
+        self.size = size                     # scales the number of designs in stages A, B, R and B2
         self.deadline = time.time() + hours * 3600
         self.state_path = OUT / "state.json"
         self.state = json.loads(self.state_path.read_text()) if self.state_path.exists() else {"stage": "A", "started": time.time()}
@@ -220,6 +223,10 @@ class Study:
                 if line.strip():
                     self.evals.append(json.loads(line))
         self.pool = None
+
+    def _reserve(self, hours: float, frac: float) -> float:
+        """Seconds to keep for later stages: `hours` for a full study, `frac` of the budget for short runs."""
+        return min(hours, frac * self.hours) * 3600
 
     def save(self):
         self.state_path.write_text(json.dumps(self.state, indent=1, default=float))
@@ -295,12 +302,12 @@ class Study:
         seeds = [dict(default_params(), **v, family="classic") for v in PRESETS.values()] + \
                 [dict(v) for v in FAMILY_PRESETS.values()] + self.prior_seeds()
         done_A = sum(1 for e in self.evals if e.get("tag", "").startswith("A"))
-        params = seeds + [p for fam, n in per_family for p in sample(fam, n, rng)]
+        params = seeds + [p for fam, n in per_family for p in sample(fam, max(4, int(n * self.size)), rng)]
         params = params[done_A:]
         log(f"stage A: {len(params)} designs to explore ({done_A} already done)")
         t0 = time.time()
         for i in range(0, len(params), 40):
-            if self.time_left() < 8 * 3600:
+            if self.time_left() < self._reserve(8.0, 0.4):
                 log("stage A: stopping early to keep time for stages B-E")
                 break
             self.run_batch(params[i:i + 40], "A")
@@ -318,17 +325,17 @@ class Study:
         for fam in ("classic", "lock", "wide"):
             sp = space(fam)
             keys = [k for k in sp if k not in ("landscape",)]
-            seeds = self.best(starts_per_family, family=fam)
+            seeds = self.best(max(1, round(starts_per_family * min(1.0, self.size * 2))), family=fam)
             for si, seed in enumerate(seeds):
                 tag = f"B_{fam}_{si}"
                 if any(e.get("tag") == tag for e in self.evals) and self.state.get(tag) == "done":
                     continue
-                if self.time_left() < 5 * 3600:
+                if self.time_left() < self._reserve(5.0, 0.25):
                     log("stage B: stopping early to keep time for verification")
                     break
                 x, fx = dict(seed["params"]), seed["score"]
                 sigma = 0.12
-                for it in range(iters):
+                for it in range(max(3, round(iters * min(1.0, self.size * 2)))):
                     cands = []
                     for _ in range(lam):
                         c = dict(x)
@@ -350,6 +357,11 @@ class Study:
         self.save()
 
     def stage_C(self, n_designs=15, alphas=(0.0, 4.0, 8.0, 12.0, 16.0), al_rounds=6, al_n=16):
+        if self.no_cfd:
+            log("stage C: skipped (--no-cfd): no RANS verification, the calibration stays as it is")
+            self.state["stage"] = "R"
+            self.save()
+            return
         from .surrogate import db
         from .surrogate import pipeline as pl
         hof = self.best(n_designs)
@@ -403,6 +415,7 @@ class Study:
         self.save()
         done = {json.dumps(e["params"], sort_keys=True) for e in self.evals if e.get("tag") == "R"}
         todo = []
+        per_family = max(10, int(per_family * self.size))
         for fam in ("classic", "lock", "wide"):
             todo += [e["params"] for e in self.best(per_family, family=fam, calib=None)
                      if json.dumps(e["params"], sort_keys=True) not in done]
@@ -425,13 +438,13 @@ class Study:
         for fam in ("classic", "lock", "wide"):
             sp = space(fam)
             keys = [k for k in sp if k not in ("landscape",)]
-            for si, seed in enumerate(self.best(starts_per_family, family=fam)):
+            for si, seed in enumerate(self.best(max(1, round(starts_per_family * min(1.0, self.size * 2))), family=fam)):
                 tag = f"B2_{fam}_{si}"
                 if self.state.get(tag) == "done":
                     continue
                 x, fx = dict(seed["params"]), seed["score"]
                 sigma = 0.08
-                for it in range(iters):
+                for it in range(max(3, round(iters * min(1.0, self.size * 2)))):
                     cands = []
                     for _ in range(lam):
                         c = dict(x)
@@ -503,6 +516,10 @@ def main():
     ap.add_argument("--score", default="v2", choices=("v1", "v2"))
     ap.add_argument("--seed-from", default=None, help="earlier study folder whose best designs seed stage A")
     ap.add_argument("--no-stability", action="store_true", help="do not require static pitch stability (run 4)")
+    ap.add_argument("--no-cfd", action="store_true",
+                    help="skip stage C (RANS verification + active learning; needs OpenFOAM): low fidelity only")
+    ap.add_argument("--size", type=float, default=1.0,
+                    help="scale the number of designs in stages A, B and B2 (e.g. 0.1 for a quick tutorial run)")
     a = ap.parse_args()
     if a.out:
         OUT = Path(a.out).resolve()
@@ -512,7 +529,9 @@ def main():
     global STABILITY
     STABILITY = not a.no_stability
     os.environ["PAPERFOLD_STUDY_STABILITY"] = "1" if STABILITY else "0"
-    st = Study(a.workers, a.hours)
+    st = Study(a.workers, a.hours, no_cfd=a.no_cfd, size=a.size)
+    st.state.setdefault("score", SCORE)               # the report states the score formula (was only set with --seed-from)
+    st.save()
     if a.seed_from and "seed_from" not in st.state:
         st.state["seed_from"] = str(Path(a.seed_from).resolve())
         st.state["score"] = SCORE
