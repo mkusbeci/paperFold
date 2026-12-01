@@ -315,6 +315,17 @@ class Coupled:
                 for pd in urans.processor_dirs(self.case):
                     shutil.copytree(pd / tdn, ck / pd.name / tdn, dirs_exist_ok=True)
                 shutil.copy(log_path, ck / "flight.json")
+            # prune old time directories: every restart scans them (over /mnt/d), and 400 of them made the chunks
+            # 2-3x slower (ClockTime 110 s vs ExecutionTime 22 s); the restart only needs the latest one
+            import shutil
+            for pd in urans.processor_dirs(self.case):
+                for td in pd.iterdir():
+                    try:
+                        tv = float(td.name)
+                    except ValueError:
+                        continue
+                    if td.is_dir() and 0.0 < tv < t - 0.045:
+                        shutil.rmtree(td, ignore_errors=True)
             e = rec[-1]
             print(f"t {t:6.3f}  x {e['x']:6.2f} h {e['h']:5.2f}  V {V:5.2f}  alpha {e['alpha']:6.2f}  pitch {e['pitch']:6.2f} "
                   f"q {e['q']:7.1f}  CL {CL:6.3f} CD {CD:6.3f}  defl {dmax * 1e3:5.2f} mm  [{r['wall']:.0f} s]",

@@ -115,6 +115,15 @@ def main():
         res[k]["trim"] = tr and {q: tr[q] for q in ("alpha", "CL", "LD", "V_glide", "sm")}
         res[k]["glide"] = m and m["trim"]
         res[k]["note"] = notes.get(k)
+        if m:
+            ev = np.array([complex(re, im) for re, im in m["lat_eig"]])
+            osc = ev[np.abs(ev.imag) > 1e-6]
+            res[k]["lateral"] = {"max_real": float(m["lat_max_real"]), "t2": m["lat_t2"] and float(m["lat_t2"]),
+                                 "glide_V": float(m["trim"]["V"]), "glide_alpha": float(m["trim"]["alpha"]),
+                                 "dutch_roll": [float(osc[0].real), float(abs(osc[0].imag))] if len(osc) else None,
+                                 "eig": [[float(e.real), float(e.imag)] for e in ev]}
+            print(f"           lateral at steady glide: max Re {m['lat_max_real']:+.2f} 1/s, T2 {m['lat_t2']}, "
+                  f"oscillatory {[(round(e.real, 2), round(abs(e.imag) / 6.2832, 2)) for e in osc[::2]]} (1/s, Hz)")
         print(f"{k:10s} {st['distance']:6.2f} m in {st['flight_time']:5.2f} s, glide ratio (2nd half) "
               f"{st['glide_ratio_late'] or float('nan'):.2f}, trim {tr and round(tr['alpha'], 2)} deg L/D "
               f"{tr and round(tr['LD'], 2)}, steady glide V {m and round(m['trim']['V'], 2)} m/s", flush=True)

@@ -298,9 +298,16 @@ check `data/logs/train_loop_3.log` and the Train page.
   moderate alpha. The review's "no stable trim with measured stiffness" was this artefact (the v2b URANS flight
   trimmed at 5-6.6 deg). Study RANS data are biased conservative in pitch. Fix not yet in the pipeline (proposed:
   FSI iterations in acceptance). v2b URANS flight: `data/urans_flight/591_v2b_throw0` (lateral departure, 6.1 m).
-* **Tower throw (2026-12-01):** `scripts/tower_compare.py` flies one design from 10 m with vlm / gp / calibrated /
-  rans / rans_bl (+ rans_fsi) tables and overlays the URANS flight (`urans_flight.py --height 10`, arrow 463 at
-  `data/urans_flight/463_v1_throw0_h10`); archive `11_tower_throw`.
+* **Tower throw (2026-12-01, docs/URANS_FLIGHT.md "Third flight"):** `scripts/tower_compare.py` flies one design
+  from 10 m with vlm / gp / calibrated / rans / rans_bl / rans_fsi tables (+ linear lateral modes) and overlays the
+  URANS flight (`urans_flight.py --height 10`); `scripts/tower_video.py` renders the comparison. Arrow 463: VLM 46.6,
+  GP 46.9, fast model 52.9, RANS-anchored 44.1, resolved wall 29.5, CFD-consistent shapes 37.9, **URANS 32.8 m**.
+  The URANS follows the CFD-consistent-shapes table within a few % (alpha, V, CL, CD) until a growing roll
+  oscillation (~0.85 Hz, bank to 54 deg) steepens the last 1.5 s; the linear Dutch roll goes marginal at low alpha /
+  high V (Re -0.01 at 8 m/s on the FSI table). Tables without RANS trim 2-3 deg too high (Cm uncorrected). The
+  rans_fsi table needs an FSI point below its trim (0 deg): with 4-12 deg only it extrapolated to 29 m.
+  **URANS performance:** prune old processor time dirs between chunks (done in urans_flight.py; 400 dirs made a chunk
+  110 s instead of 27 s) and never run URANS together with study RANS (36 ranks on 28 threads: 3-10x slower).
 * **Final soundtrack (chosen by the author, 2026-11-28):** `01_full_workflow_v2_B` → `05_short_clips_and_reels_B` →
   `02_ultimate_study_A`, `--switch-chapters 4,8 --xfade 4` (tracks in `<promo>/soundtracks/`), output
   `<promo>/final/paperfold_final_music.mp4`. Run 7's video (409 s, slot slides) needs `--switch 123.6,286.5`: track 2 is

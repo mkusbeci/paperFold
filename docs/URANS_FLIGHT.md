@@ -142,6 +142,86 @@ m_ww 1.26 g, I_qq 2.2·10⁻⁶ kg m², against 1.27 g and 2.6·10⁻⁶ for v1.
   champion has a stable trim at about 5° with a 12 % margin, in line with the URANS. Details:
   `docs/STRUCTURE_REVIEW.md` §8.
 
+## Third flight: 10 m tower throw of the arrow, every modelling approach
+
+`scripts/tower_compare.py --design 463` (tables, quasi-steady flights, figure; `data/tower/463_h10/tower.json`),
+`scripts/urans_flight.py --design 463 --height 10` (`data/urans_flight/463_v1_throw0_h10`, 442 chunks),
+`scripts/tower_video.py` (video). Archive: `11_tower_throw/`. Standard release (6.5 m/s, pitch 3°), structural
+model v1, but from 10 m so that every model reaches its own steady glide. Arrow 463 (= preset 4 on the slot-free
+surface) has RANS sweeps at 0–16° but, until run 8's arrow step, no RANS sideslip runs: the lateral derivatives
+of every quasi-steady table below are the calibrated VLM ones.
+
+| approach | aero table | distance | time | steady glide α / V | Dutch roll (Re, f) |
+|---|---|---|---|---|---|
+| VLM coupled | VLM + modal aeroelastics, no RANS | 46.6 m | 10.0 s | 7.9° / 4.8 m/s | −4.9 1/s, 1.9 Hz |
+| GP surrogate | VLM + GP correction (gate: CX, CZ, Cl) | 46.9 m | 8.5 s | 6.1° / 5.7 m/s | −3.3, 1.3 Hz |
+| study fast model | RANS-calibrated VLM (calib f495e392) | 52.9 m | 11.8 s | 7.5° / 4.7 m/s | −3.3, 1.4 Hz |
+| RANS coupled | anchored on the design's steady RANS (VLM-load shapes, wall functions) | 44.1 m | 6.7 s | 5.2° / 6.9 m/s | −1.1, 0.8 Hz |
+| RANS, resolved wall | anchored on the y⁺ ≈ 1 SST-LM polar (4–12°) | 29.5 m | 4.9 s | 5.3° / 6.7 m/s | −1.3, 0.8 Hz |
+| RANS, CFD-consistent shapes | anchored on static FSI points (0, 4, 8, 12°) | 37.9 m | 5.1 s | 4.3° / 8.0 m/s | −0.01, 0.7 Hz |
+| **URANS coupled** | none (time-accurate CFD + structure + 6-DOF) | **32.8 m** (32.7 fwd, 2.2 right) | **4.4 s** | α 3.5–4.3°, 9.0–9.2 m/s | growing, ≈ 0.85 Hz |
+
+**What separates the approaches**
+
+1. **No RANS information (VLM, GP, fast model): 47–53 m.**
+   - These glide at α 6–8° and 4.7–5.7 m/s.
+   - Their trim sits 2–3° above the RANS trim. The arrow has no camber and only a small elevator, so a Cm offset
+     of a few thousandths moves the trim by degrees, and no table without RANS data corrects Cm.
+   - The GP corrects lift and drag but has Cm gated off.
+   - The calibrated fast model also has Cm uncorrected (gate closed). It adds lift slope, so it glides further.
+   - All three spend the first 2 s in a deep phugoid (α to 11.7°, V down to 3.2 m/s).
+2. **RANS-anchored (study mesh): 44 m.**
+   - The trim drops to 5.2°, the plane flies faster and the phugoid is mild.
+3. **CFD-consistent elastic shapes: 38 m.**
+   - The shape deformed by the CFD pressure bends the paper less than the VLM-load shape (§8 of
+     `STRUCTURE_REVIEW.md`). The arrow becomes more nose-down (Cm −0.026 vs −0.013 at 8°), trims at 4.3° and
+     dives faster.
+   - The extra RANS point at 0° matters. With only 4–12° the table extrapolated below the trim and gave 29 m.
+4. **Resolved wall: 29.5 m.**
+   - Same trim as the RANS-anchored table, but 25–35 % more viscous drag (`BL_TRANSITION.md`).
+5. **URANS: 32.8 m.**
+   - The coupled flight uses wall functions and deforms the paper with the CFD pressure. So it should follow the
+     *CFD-consistent-shapes* table, and it does: α, V, CL and CD agree within a few percent for the first 3 s.
+
+     | t = 2.76 s | x | h | V | α | CL | CD |
+     |---|---|---|---|---|---|---|
+     | URANS | 18.5 m | 4.25 m | 8.75 m/s | 3.99° | 0.047 | 0.0107 |
+     | CFD-consistent shapes | 19.4 m | 3.55 m | 8.90 m/s | 4.09° | 0.044 | 0.0113 |
+     | RANS-anchored (VLM-load shapes) | 17.4 m | 5.64 m | 7.49 m/s | 5.02° | 0.061 | 0.0141 |
+
+   - It is the only flight that excites lateral motion. Every quasi-steady flight is symmetric by construction and
+     flies dead straight.
+   - From about 2 s a lateral oscillation grows, with roll dominant and a period of about 1.2 s. Bank goes
+     +12° → −20° → +35° → −51°, while sideslip stays within 4°: roughly ×1.6 per half cycle, σ ≈ +0.8 1/s.
+   - Over the last 1.5 s the banked lift (cos 50° = 0.64) steepens the descent. The flight lands 5 m short of the
+     CFD-consistent-shapes table, at 32.8 m and 2.2 m to the right.
+   - The linear modes agree in trend: the Dutch roll loses damping as the trim moves to low α and high speed. It
+     goes from −3 to −5 1/s on the VLM tables to −1.1 at 6.9 m/s (RANS) and −0.01 at 8 m/s (CFD-consistent
+     shapes). The URANS flies at 9 m/s, so the mode is marginal to unstable there.
+   - The arrow, the study's baseline, is therefore not laterally robust in a long glide either. Run 8's arrow step
+     adds RANS sideslip runs (4, 8, 12°), and `tower_compare.py` then anchors the RANS tables' lateral
+     derivatives too.
+
+**Ranking of the approaches against the URANS (distance error):**
+
+| approach | distance error vs URANS |
+|---|---|
+| RANS, resolved wall | −10 % |
+| CFD-consistent shapes | +16 % |
+| RANS-anchored | +34 % |
+| VLM | +42 % |
+| GP surrogate | +43 % |
+| study fast model | +61 % |
+
+The resolved-wall table is closest only by cancellation: it has more drag but the over-deflected VLM-load shape.
+Combining both corrections (FSI shapes on a y⁺ ≈ 1 mesh) is the consistent next step. The URANS itself still uses
+wall functions, so its 32.8 m is optimistic by about the same 15–20 %.
+
+**Performance note.** Every chunk restart scanned all old time directories of the decomposed case over `/mnt/d`.
+After 400 chunks a step took 110 s of wall time for 22 s of CPU. `urans_flight.py` now prunes the time directories
+older than the previous chunk (checkpoints every 0.1 s are kept in `ckpt/`), which brought a chunk to 27 s. Do not
+run a URANS flight while the study runs RANS: 36 MPI ranks on 28 hardware threads slowed both by 3–10×.
+
 ## Limitations
 
 * The pressure solver ignores the uniform frame-acceleration term (exact for a zero-volume sheet) and the Euler
