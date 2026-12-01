@@ -37,6 +37,8 @@ class Launch:
     bank: float = 0.0            # deg
     heading: float = 0.0         # deg
     pitch_rate: float = 0.0      # deg/s at release
+    sideslip: float = 0.0        # deg, sideslip at release (beta > 0: relative wind from the right; disturbed throws)
+    yaw_rate: float = 0.0        # deg/s at release (+ = nose right)
 
 
 @dataclass
@@ -148,8 +150,9 @@ class FlightSim:
         ga = np.radians(launch.gamma)
         q = euler_to_quat(np.radians(launch.bank), th, np.radians(launch.heading))
         a0 = th - ga
-        vb = launch.speed * np.array([np.cos(a0), 0.0, np.sin(a0)])
-        s = np.r_[0.0, 0.0, -launch.height, vb, q, 0.0, np.radians(launch.pitch_rate), 0.0]
+        bs = np.radians(launch.sideslip)
+        vb = launch.speed * np.array([np.cos(a0) * np.cos(bs), np.sin(bs), np.sin(a0) * np.cos(bs)])
+        s = np.r_[0.0, 0.0, -launch.height, vb, q, 0.0, np.radians(launch.pitch_rate), np.radians(launch.yaw_rate)]
         rng = np.random.default_rng(wind.seed)
         gust = np.zeros(3)
         dt = opts.dt

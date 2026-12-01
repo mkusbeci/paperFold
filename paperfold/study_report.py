@@ -23,9 +23,13 @@ def _plt():
 
 def _score_text(study) -> str:
     from .study import SCORE
-    if study.state.get("score", SCORE) == "v1":
+    sc = study.state.get("score", SCORE)
+    if sc == "v1":
         return "0.6 mean distance + 0.4 worst distance"
-    return "0.45 mean + 0.25 worst + 0.30 gust distance"
+    if sc == "v2":
+        return "0.45 mean + 0.25 worst + 0.30 gust distance"
+    return ("0.40 mean + 0.20 worst + 0.25 gust + 0.15 disturbed-throw distance; valid designs are also "
+            "laterally stable (no lateral mode doubling in < 2 s)")
 
 
 def charts(study, out: Path):

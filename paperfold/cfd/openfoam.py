@@ -63,13 +63,21 @@ class CFDSettings:
     wake_level: int = 2              # refinement box including the wake
     n_procs: int = 16
     n_iter: int = 700
-    turbulence: str = "kOmegaSST"    # or "laminar"
+    turbulence: str = "kOmegaSST"    # or "laminar", "kOmegaSSTLM" (gamma-ReTheta transition, needs layers)
     turb_intensity: float = 0.005
     nut_ratio: float = 1.0
     write_surfaces: bool = True
     margin_up: float = 0.6           # domain extents around the plane bbox (m)
     margin_down: float = 1.2
     margin_side: float = 0.6
+    # boundary-layer mesh (2026-12-01): the first cell at the paper must sit at y+ ~ 1 for the transition model (wall
+    # functions are then switched off automatically). snappyHexMesh cannot extrude prism layers from a zero-thickness
+    # baffle (its medial-axis check sees zero thickness: 0 layers added), so the wall cells are split instead:
+    # ``layers`` passes of refineWallLayer at ``layer_fraction`` (0.5: 1.56 mm -> 0.1 mm after 4 passes). Meshing is
+    # then serial (refineWallLayer has no -parallel). 0 = the study mesh.
+    layers: int = 0
+    layer_fraction: float = 0.5
+    tu_decay: bool = True            # keep the free-stream turbulence from decaying (fvModels: ambient k, omega)
 
 
 @dataclass
@@ -262,9 +270,12 @@ decomposer      scotch;
 distributor     ptscotch;
 """)
     turb = s.turbulence != "laminar"
+    lm = s.turbulence == "kOmegaSSTLM"
     divs = """    div(phi,U)      bounded Gauss linearUpwindV grad(U);
     div(phi,k)      bounded Gauss upwind;
     div(phi,omega)  bounded Gauss upwind;
+    div(phi,ReThetat) bounded Gauss upwind;
+    div(phi,gammaInt) bounded Gauss upwind;
     div((nuEff*dev2(T(grad(U))))) Gauss linear;"""
     _w(d / "system" / "fvSchemes", "dictionary", "system", "fvSchemes", f"""
 ddtSchemes {{ default steadyState; }}
@@ -284,18 +295,18 @@ solvers
 {
     p { solver GAMG; smoother GaussSeidel; tolerance 1e-7; relTol 0.05; }
     Phi { $p; }
-    "(U|k|omega)" { solver smoothSolver; smoother GaussSeidel; tolerance 1e-8; relTol 0.1; nSweeps 1; }
+    "(U|k|omega|ReThetat|gammaInt)" { solver smoothSolver; smoother GaussSeidel; tolerance 1e-8; relTol 0.1; nSweeps 1; }
 }
 SIMPLE
 {
     nNonOrthogonalCorrectors 1;
     consistent yes;
-    residualControl { p 1e-5; U 1e-6; "(k|omega)" 1e-6; }
+    residualControl { p 1e-5; U 1e-6; "(k|omega|ReThetat|gammaInt)" 1e-6; }
 }
 potentialFlow { nNonOrthogonalCorrectors 5; }
 relaxationFactors
 {
-    equations { U 0.7; k 0.5; omega 0.5; }
+    equations { U 0.7; k 0.5; omega 0.5; ReThetat 0.5; gammaInt 0.5; }
     fields { p 0.5; }
 }
 cache { grad(U); }
@@ -331,6 +342,7 @@ functions
         CofR            {_vec(cg)};
     }}
     #includeFunc residuals(p, U)
+{"    #includeFunc yPlus" if (s.layers > 0 and turb) else ""}
 }}
 """)
     # ---------------------------------------------------------------- constant
@@ -342,6 +354,25 @@ nu              {NU};
         _w(d / "constant" / "momentumTransport", "dictionary", "constant", "momentumTransport", f"""
 simulationType RAS;
 RAS {{ model {s.turbulence}; turbulence on; }}
+""")
+        if s.tu_decay and lm:
+            # Spalart-Rumsey ambient terms as constant sources (v14's kOmegaSST has no decayControl): they balance the
+            # free-stream destruction beta* k w and beta w^2, so Tu reaches the plane at the set value instead of
+            # decaying over the 0.6 m ahead of it (the transition onset depends on the local Tu)
+            kk = 1.5 * (s.turb_intensity * case.V) ** 2
+            ww = kk / (s.nut_ratio * NU)
+            _w(d / "constant" / "fvModels", "dictionary", "constant", "fvModels", f"""
+ambientTurbulence
+{{
+    type            semiImplicitSource;
+    cellZone        all;
+    volumeMode      specific;
+    sources
+    {{
+        k       {{ explicit {0.09 * kk * ww:.6g}; implicit 0; }}
+        omega   {{ explicit {0.0828 * ww * ww:.6g}; implicit 0; }}
+    }}
+}}
 """)
     else:
         _w(d / "constant" / "momentumTransport", "dictionary", "constant", "momentumTransport", "simulationType laminar;\n")
@@ -389,6 +420,21 @@ boundaryField
     paperGroup {{ type omegaWallFunction; value uniform {om:.6g}; }}
 }}
 """)
+        if lm:
+            # free-stream ReThetat from the Langtry-Menter correlation (Tu in %, zero pressure gradient)
+            tu = 100 * s.turb_intensity
+            rt = 1173.51 - 589.428 * tu + 0.2196 / tu ** 2 if tu <= 1.3 else 331.5 * (tu - 0.5658) ** -0.671
+            for fld, val in (("ReThetat", max(rt, 20.0)), ("gammaInt", 1.0)):
+                _w(d / "0" / fld, "volScalarField", "0", fld, f"""
+dimensions      [0 0 0 0 0 0 0];
+internalField   uniform {val:.6g};
+boundaryField
+{{
+    #includeEtc "caseDicts/setConstraintTypes"
+    farfield {{ type inletOutlet; inletValue uniform {val:.6g}; value uniform {val:.6g}; }}
+    paperGroup {{ type zeroGradient; }}
+}}
+""")
         _w(d / "0" / "nut", "volScalarField", "0", "nut", """
 dimensions      [0 2 -1 0 0 0 0];
 internalField   uniform 0;
@@ -405,11 +451,40 @@ boundaryField
     if s.write_surfaces:
         post = f"""
 # surfaces for visualisation: paper patches + mid-span and symmetry plane slices
-foamToVTK -latestTime -noInternal -noFaceZones -excludePatches '(farfield)' -fields '(p U)' > log.foamToVTK 2>&1
+foamToVTK -latestTime -noInternal -noFaceZones -excludePatches '(farfield)' -fields '{"(p U yPlus)" if (s.layers > 0 and turb) else "(p U)"}' > log.foamToVTK 2>&1
 foamPostProcess -latestTime -func "cutPlaneSurface(point=(0 0 0), normal=(0 1 0), fields=(p U), name=symPlane)" > log.cut1 2>&1
 foamPostProcess -latestTime -func "cutPlaneSurface(point=(0 {0.35 * size[1]:.4f} 0), normal=(0 1 0), fields=(p U), name=wingPlane)" > log.cut2 2>&1
 foamPostProcess -latestTime -func "cutPlaneSurface(point=({hi[0] + 0.02:.4f} 0 0), normal=(1 0 0), fields=(p U), name=wakePlane)" > log.cut3 2>&1
 """
+    if s.layers > 0:
+        # only hexahedral wall cells are split: cutting the polyhedral snapped cells at creases and free edges gave
+        # negative volumes and 139 deg non-orthogonality (solver FPE); hex-only: ~90 % of the wall cells, max non-orth ~80
+        _w(d / "system" / "topoSetDict", "dictionary", "system", "topoSetDict", """
+actions
+(
+    { name wallFaces; type faceSet; action new; source patchToFace; patch "paper.*"; }
+    { name wallCells; type cellSet; action new; source faceToCell; set wallFaces; option owner; }
+    { name hexCells;  type cellSet; action new; source shapeToCell; shape hex; }
+    { name wallCells; type cellSet; action subset; source cellToCell; set hexCells; }
+);
+""")
+        mesh_cmds = f"""snappyHexMesh -overwrite > log.snappyHexMesh 2>&1 || {{ echo "fail snappy" >> status.txt; exit 1; }}
+# remove cells isolated by baffles (pockets where the deformed sheet self-intersects)
+splitMeshRegions -disconnected -largest -overwrite > log.splitMeshRegions 2>&1
+rm -f 0/cellToRegion constant/cellToRegion
+# wall-normal grading at the paper (both faces of the baffle): split the wall cells {s.layers} times
+for i in $(seq {s.layers}); do
+    topoSet > log.topoSet.$i 2>&1
+    refineWallLayer -inSet wallCells '(paper paper_slave)' {s.layer_fraction} > log.refineWallLayer.$i 2>&1 || {{ echo "fail refineWallLayer" >> status.txt; exit 1; }}
+    rm -f *.obj      # debug dumps of cells that cannot be cut
+done
+decomposePar -force -copyZero > log.decomposePar 2>&1 || {{ echo "fail decomposePar" >> status.txt; exit 1; }}"""
+    else:
+        mesh_cmds = f"""decomposePar -force -copyZero > log.decomposePar 2>&1 || {{ echo "fail decomposePar" >> status.txt; exit 1; }}
+mpirun --use-hwthread-cpus -np {np_} snappyHexMesh -parallel -overwrite > log.snappyHexMesh 2>&1 || {{ echo "fail snappy" >> status.txt; exit 1; }}
+# remove cells isolated by baffles (pockets where the deformed sheet self-intersects)
+mpirun --use-hwthread-cpus -np {np_} splitMeshRegions -parallel -disconnected -largest > log.splitMeshRegions 2>&1
+rm -f processor*/0/cellToRegion processor*/constant/cellToRegion"""
     script = f"""#!/bin/bash
 # generated by paperFold - RANS of a paper airplane
 source {FOAM_BASHRC}
@@ -418,11 +493,7 @@ set -o pipefail
 echo "start $(date +%s)" > status.txt
 blockMesh > log.blockMesh 2>&1 || {{ echo "fail blockMesh" >> status.txt; exit 1; }}
 surfaceFeatures > log.surfaceFeatures 2>&1 || {{ echo "fail surfaceFeatures" >> status.txt; exit 1; }}
-decomposePar -force -copyZero > log.decomposePar 2>&1 || {{ echo "fail decomposePar" >> status.txt; exit 1; }}
-mpirun --use-hwthread-cpus -np {np_} snappyHexMesh -parallel -overwrite > log.snappyHexMesh 2>&1 || {{ echo "fail snappy" >> status.txt; exit 1; }}
-# remove cells isolated by baffles (pockets where the deformed sheet self-intersects)
-mpirun --use-hwthread-cpus -np {np_} splitMeshRegions -parallel -disconnected -largest > log.splitMeshRegions 2>&1
-rm -f processor*/0/cellToRegion processor*/constant/cellToRegion
+{mesh_cmds}
 echo "meshed $(date +%s)" >> status.txt
 mpirun --use-hwthread-cpus -np {np_} checkMesh -parallel > log.checkMesh 2>&1
 mpirun --use-hwthread-cpus -np {np_} potentialFoam -parallel > log.potentialFoam 2>&1

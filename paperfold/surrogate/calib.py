@@ -12,6 +12,13 @@ Model (per design, alpha <= 16 deg, from the run's VLM coefficients):
     dCL = (k0 + k1 AR) CL_vlm                       (AR-dependent lift-slope factor)
 dCL is applied as a normal-force change (dCZ = -dCL cos a). Fitted by least squares; ``crossval`` gives the
 leave-one-design-out RMSE against no correction (the quality gate of ``pipeline.quality_gate`` applies).
+
+Lateral (added 2026-12-01 after the coupled URANS flight turned): the RANS sideslip runs (one beta per design, odd
+coefficients -> derivative = C / beta) show the VLM over-predicting the dihedral effect Cl_beta, most of all on
+designs with sharp free wing tips (no winglet; RANS 0.25-0.5 of the VLM for winglet-less locks, within 0.02 with
+winglets >= 3 mm):
+    dCl_beta = (m + n f_tip) CL_vlm,   f_tip = exp(-winglet / 3 mm)      (per rad)
+Cn_beta: no tested form beats "no correction" by the gate margin (LOO 0.021 vs 0.024), so it is left as the VLM's.
 """
 from __future__ import annotations
 
@@ -38,6 +45,62 @@ def samples(V: float = 5.0) -> list[dict]:
         out.append({"design": r["design_id"], "AR": ref["b"] ** 2 / ref["S"], "alpha": r["alpha"],
                     "CL_v": r["lofi"]["CL"], "Cm_v": r["lofi"]["Cm"], "CL_r": r["cfd"]["CL"], "Cm_r": r["cfd"]["Cm"]})
     return out
+
+
+TIP_SCALE = 0.003          # m, winglet height at which the wing tip stops behaving like a free sharp edge
+
+
+def lateral_samples() -> list[dict]:
+    """Valid elastic RANS sideslip runs (attached range) with their VLM values and the free-tip feature."""
+    from . import db
+    rows = [r for r in db.runs("done") if r["aeroelastic"] and abs(r["beta"]) > 0.5 and r["cfd"] and r["lofi"]
+            and -5.0 <= r["alpha"] <= ALPHA_MAX]
+    out = []
+    for r in rows:
+        try:
+            p = db.get_design(r["design_id"])["params"]
+        except Exception:  # noqa: BLE001
+            continue
+        b = np.radians(r["beta"])
+        # outlier guard: paper-plane lateral derivatives are |Cl_beta| < 0.6, |Cn_beta| < 0.3 per rad; one early
+        # active-learning run (design 167, V 10 m/s) has VLM Cn_beta -0.82 and RANS -1.09 (broken geometry)
+        if max(abs(r["lofi"]["Cn"]), abs(r["cfd"]["Cn"])) / b > 0.3 or max(abs(r["lofi"]["Cl"]), abs(r["cfd"]["Cl"])) / b > 0.6:
+            continue
+        out.append({"design": r["design_id"], "alpha": r["alpha"], "CL_v": r["lofi"]["CL"],
+                    "f_tip": float(np.exp(-float(p.get("winglet", 0.0)) / TIP_SCALE)),
+                    "Clb_v": r["lofi"]["Cl"] / b, "Clb_r": r["cfd"]["Cl"] / b,
+                    "Cnb_v": r["lofi"]["Cn"] / b, "Cnb_r": r["cfd"]["Cn"] / b})
+    return out
+
+
+def _Xlat(s):
+    CL, ft = np.array([x["CL_v"] for x in s]), np.array([x["f_tip"] for x in s])
+    return np.c_[CL, ft * CL]
+
+
+def fit_lateral(s: list[dict]) -> list:
+    y = np.array([x["Clb_r"] - x["Clb_v"] for x in s])
+    return np.linalg.lstsq(_Xlat(s), y, rcond=None)[0].tolist()
+
+
+def crossval_lateral(s: list[dict]) -> dict:
+    des = sorted({x["design"] for x in s})
+    e, e0, n0 = [], [], []
+    for d in des:
+        tr = [x for x in s if x["design"] != d]
+        te = [x for x in s if x["design"] == d]
+        if len(tr) < 8:
+            continue
+        c = np.array(fit_lateral(tr))
+        e += list(np.array([x["Clb_r"] - x["Clb_v"] for x in te]) - _Xlat(te) @ c)
+        e0 += [x["Clb_r"] - x["Clb_v"] for x in te]
+        n0 += [x["Cnb_r"] - x["Cnb_v"] for x in te]
+    if not e:
+        return {"gate_lat": False}
+    r = {"Clb_corr": float(np.sqrt(np.mean(np.square(e)))), "Clb_none": float(np.sqrt(np.mean(np.square(e0)))),
+         "Cnb_none": float(np.sqrt(np.mean(np.square(n0)))), "n_lat": len(e0), "designs_lat": len(des)}
+    r["gate_lat"] = r["Clb_corr"] < 0.85 * r["Clb_none"]
+    return r
 
 
 def _X(s, which):
@@ -103,6 +166,10 @@ def refit(save: bool = True) -> dict:
     if len({x["design"] for x in s}) < 6:
         return {}
     c, cv = fit(s), crossval(s)
+    sl = lateral_samples()
+    if len({x["design"] for x in sl}) >= 8:
+        c["lat"] = fit_lateral(sl)
+        cv.update(crossval_lateral(sl))
     rec = {"coef": c, "cv": cv, "time": time.time(), "n": c["n"], "designs": c["designs"]}
     rec["version"] = hashlib.sha1(json.dumps(c, sort_keys=True).encode()).hexdigest()[:8]
     if save:
@@ -132,16 +199,28 @@ def load_active() -> dict | None:
         c["Cm"] = [0.0, 0.0, 0.0, 0.0]
     if not rec["cv"].get("gate_CL"):
         c["CL"] = [0.0, 0.0]
-    if not any(c["Cm"]) and not any(c["CL"]):
+    if not rec["cv"].get("gate_lat") or "lat" not in c:
+        c["lat"] = [0.0, 0.0]
+    if not any(c["Cm"]) and not any(c["CL"]) and not any(c["lat"]):
         return None
     c["version"] = rec["version"]
     return c
 
 
-def apply(C: np.ndarray, alphas, AR: float, coef: dict, a_full: float = 16.0, a_zero: float = 24.0) -> np.ndarray:
+def lateral_shift(coef: dict, CL_v, winglet: float):
+    """Cl_beta increment (per rad) of the lateral calibration."""
+    m, n = (coef.get("lat") or [0.0, 0.0])[:2]
+    return (m + n * np.exp(-float(winglet) / TIP_SCALE)) * np.asarray(CL_v, float)
+
+
+def apply(C: np.ndarray, alphas, AR: float, coef: dict, a_full: float = 16.0, a_zero: float = 24.0,
+          betas=None, winglet: float | None = None) -> np.ndarray:
     """Calibrated attached-flow coefficients C (6, na, nb, nv) [CX, CY, CZ, Cl, Cm, Cn] (body axes, before the
-    stall blend). Full strength for |alpha| <= a_full, tapered to 0 at a_zero (no RANS data beyond)."""
+    stall blend). Full strength for |alpha| <= a_full, tapered to 0 at a_zero (no RANS data beyond).
+    The lateral (Cl_beta) term needs the table's sideslip grid ``betas`` (deg) and the design's ``winglet`` height."""
     out = C.copy()
+    lat = betas is not None and winglet is not None and any(coef.get("lat") or [])
+    bet = np.radians(np.asarray(betas, float)) if lat else None
     al = np.radians(np.asarray(alphas, float))
     taper = np.clip((a_zero - np.abs(np.degrees(al))) / (a_zero - a_full), 0.0, 1.0)
     for i, a in enumerate(al):
@@ -152,4 +231,9 @@ def apply(C: np.ndarray, alphas, AR: float, coef: dict, a_full: float = 16.0, a_
         out[0, i] += taper[i] * dcl * np.sin(a)          # lift change normal to the freestream: drag unchanged
         out[2, i] -= taper[i] * dcl * np.cos(a)
         out[4, i] += taper[i] * dcm
+        if lat:
+            # CL at beta = 0 (nearest beta), the correction is odd in beta
+            j0 = int(np.argmin(np.abs(bet)))
+            dclb = lateral_shift(coef, CL_v[j0], winglet)          # (nv,)
+            out[3, i] += taper[i] * dclb[None, :] * bet[:, None]
     return out

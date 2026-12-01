@@ -119,6 +119,29 @@ be part of the acceptance:
 - Cn_β > 0 and the spiral-mode criterion, ideally from RANS sideslip runs;
 - flights with a small lateral disturbance.
 
+## Second flight: champion 591, structural model v2b (bonded layers, measured stiffness)
+
+`data/urans_flight/591_v2b_throw0/`. Same throw and method. The added mass was identified on the v2b launch shape:
+m_ww 1.26 g, I_qq 2.2·10⁻⁶ kg m², against 1.27 g and 2.6·10⁻⁶ for v1. Video and comparison:
+`08_urans_flight/urans_flight_591_v2b_throw0*`.
+
+| | URANS v2b | URANS v1 | quasi-steady v2b, RANS-anchored | quasi-steady v2b, fast model |
+|---|---|---|---|---|
+| landing | 6.1 m (5.2 forward, 3.1 right) at 1.56 s | 7.6 m at 1.90 s | 12.2 m | 10.0 m |
+| heading at landing | +116° | −112° | straight | straight |
+| max α | 6.6° | 6.6° | 40° (pitch-up / stall) | 49° |
+| max bank | 73° | 46° | 0 | 0 |
+| max deflection | 4.6 mm (first 0.4 s), then ~2 mm | 1.5 mm | – | – |
+
+- **Lateral.** Same departure as v1, mirrored and faster.
+- **Longitudinal.** The URANS v2b flight is *stable*: it trims at α 5–6.6° with Cm ≈ 0. The steady v2b RANS sweep
+  that the quasi-steady flights are anchored on says Cm ≈ +0.02 at every angle (no trim), so those flights pitch up
+  to stall.
+- **Why.** The steady RANS shapes are deformed by VLM loads, which over-deflect the paper 2–4×. With the CFD's own
+  pressure, from a static fluid–structure iteration with steady RANS (`scripts/rans_static_fsi.py`), the v2b
+  champion has a stable trim at about 5° with a 12 % margin, in line with the URANS. Details:
+  `docs/STRUCTURE_REVIEW.md` §8.
+
 ## Limitations
 
 * The pressure solver ignores the uniform frame-acceleration term (exact for a zero-volume sheet) and the Euler

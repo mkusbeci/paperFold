@@ -11,7 +11,10 @@ checks the best *distinct* designs of every family against RANS before a champio
 4. the Cm shift is converted into a real elevator change (dCm/d elevator from the low-fi table), giving a foldable
    re-trimmed design; the best --final re-trimmed designs get their own RANS sweep and are flown on the RANS-anchored
    table *without* any shift.  Accepted = RANS-only stable trim (Cm = 0, dCm/dalpha < 0, CL > 0) with margin >= 3 %
-   and valid flights.  The champion is the accepted design with the best v2 score.
+   and valid flights.  The champion is the accepted design with the best score (v3 from run 8).
+5. lateral (run 8+): every candidate gets a RANS sideslip run at 8 deg (beta 5 deg), the final designs also at 4 and
+   12 deg; the anchored tables carry the RANS sideslip derivatives. Accepted additionally needs RANS Cn_beta > 0 at the
+   RANS trim (weathercock stable) and no lateral mode of the anchored glide doubling faster than study.LAT_T2_MIN.
 
     .venv/Scripts/python scripts/rans_acceptance.py --study data/study_run5 [--per-family 6] [--final 4]
 
@@ -34,6 +37,9 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 ALPHAS = (0.0, 4.0, 8.0, 12.0, 16.0)
 MIN_MARGIN = 0.03
+LAT_ALPHAS_SCREEN = (8.0,)
+LAT_ALPHAS_FINAL = (4.0, 8.0, 12.0)
+LAT_BETA = 5.0
 
 
 def log(msg):
@@ -129,9 +135,29 @@ def elevator_for_shift(params, cm_shift, alpha):
     return e1, slope
 
 
-def accepted(r):
+def ensure_lateral(did, alphas):
+    """Queue RANS sideslip runs (beta = LAT_BETA, 5 m/s) at the given angles if missing; returns the number queued."""
+    from paperfold.surrogate import db
+    n = 0
+    for a in alphas:
+        have = db.q("select count(*) n from cfd_runs where design_id=? and abs(alpha-?)<1e-6 and abs(beta-?)<1e-6 and "
+                    "V=5.0 and aeroelastic=1 and status in ('done','queued','running')", (did, a, LAT_BETA), one=True)["n"]
+        if not have:
+            db.add_run(did, a, LAT_BETA, 5.0, True, "acceptance", "rans_acceptance_lateral")
+            n += 1
+    return n
+
+
+def accepted(r, lateral=True):
     t = r.get("rans_trim")
-    return bool(r.get("valid")) and t is not None and t["sm"] >= MIN_MARGIN and 2.0 <= t["alpha"] <= 16.0
+    ok = bool(r.get("valid")) and t is not None and t["sm"] >= MIN_MARGIN and 2.0 <= t["alpha"] <= 16.0
+    if lateral:
+        ok = ok and r.get("rans_Cn_beta") is not None and r["rans_Cn_beta"] > 0 and bool((r.get("lateral") or {}).get("ok"))
+    return ok
+
+
+def score_key(r):
+    return r.get("score", r.get("score_v2", 0))
 
 
 def main():
@@ -141,6 +167,8 @@ def main():
     ap.add_argument("--min-dist", type=float, default=0.05)
     ap.add_argument("--final", type=int, default=4)
     ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument("--no-lateral", dest="lateral", action="store_false",
+                    help="runs 1-7: no sideslip runs, no lateral acceptance criteria")
     a = ap.parse_args()
     study_dir = Path(a.study)
     os.environ["PAPERFOLD_STUDY_OUT"] = str(study_dir)
@@ -164,6 +192,11 @@ def main():
         state["candidates"] = rows
         out_json.write_text(json.dumps(state, indent=1))
         log(f"{len(rows)} candidates, {sum(r['new_sweep'] for r in rows)} new RANS sweeps")
+    if a.lateral and not state.get("lateral_queued"):
+        n = sum(ensure_lateral(r["id"], LAT_ALPHAS_SCREEN) for r in state["candidates"])
+        state["lateral_queued"] = True
+        out_json.write_text(json.dumps(state, indent=1))
+        log(f"{n} RANS sideslip runs queued for the candidates")
     run_cfd()
 
     # 3 RANS-anchored, re-trimmed flights
@@ -175,17 +208,23 @@ def main():
             r.update(family=c["family"], lofi_score=c["lofi_score"], params=c["params"], lofi=c["lofi"])
         state["screen"] = res
         out_json.write_text(json.dumps(state, indent=1))
-        for r in sorted(res, key=lambda r: -r.get("score_v2", 0)):
+        for r in sorted(res, key=lambda r: -score_key(r)):
             t = (r.get("anchored_trim") or {}).get("5.0")
-            log("screen %4d %-7s lofi %.2f -> retrimmed %.2f (dist %.1f worst %.1f gust %.1f) trim %s cm_shift %+.3f" % (
-                r["id"], r["family"], r["lofi_score"], r.get("score_v2", 0), r.get("distance", 0), r.get("worst", 0),
-                r.get("gust_mean", 0), "%.1f/%.0f%%" % (t["alpha"], 100 * t["sm"]) if t else "none", r.get("cm_shift", 0)))
+            la = r.get("lateral") or {}
+            log("screen %4d %-7s lofi %.2f -> retrimmed %.2f (dist %.1f worst %.1f gust %.1f dist. %.1f) trim %s cm_shift "
+                "%+.3f | RANS Cn_beta %s, lateral T2 %s" % (
+                    r["id"], r["family"], r["lofi_score"], score_key(r), r.get("distance", 0), r.get("worst", 0),
+                    r.get("gust_mean", 0), r.get("disturbed") or 0, "%.1f/%.0f%%" % (t["alpha"], 100 * t["sm"]) if t else "none",
+                    r.get("cm_shift", 0), "%+.4f" % r["rans_Cn_beta"] if r.get("rans_Cn_beta") is not None else "-",
+                    "%.2f s" % la["t2"] if la.get("t2") is not None else "-"))
 
     # 4 foldable re-trimmed designs, own RANS sweep, flown without any shift
     if "final" not in state:
         ok = [r for r in state["screen"] if r.get("valid") and (r.get("anchored_trim") or {}).get("5.0")
               and r["anchored_trim"]["5.0"]["sm"] >= MIN_MARGIN]
-        ok.sort(key=lambda r: -r["score_v2"])
+        if a.lateral:      # screen on weathercock stability (RANS) and lateral modes; the final check repeats both
+            ok = [r for r in ok if (r.get("rans_Cn_beta") or -1) > 0 and (r.get("lateral") or {}).get("ok")] or ok
+        ok.sort(key=lambda r: -score_key(r))
         fins = []
         for r in ok[:a.final]:
             alpha = r["raw_trim"]["5.0"]["alpha"]
@@ -201,13 +240,16 @@ def main():
                 f"lofi score {lofi.get('score', 0):.2f} ({lofi.get('why')})")
         state["final_designs"] = fins
         out_json.write_text(json.dumps(state, indent=1))
+        if a.lateral:
+            n = sum(ensure_lateral(f["id"], LAT_ALPHAS_FINAL) for f in fins)
+            log(f"{n} RANS sideslip runs queued for the final designs")
         run_cfd()
         with mp.get_context("spawn").Pool(a.workers) as pool:
             res = pool.starmap(check, [(f["id"], False) for f in fins])
         for r, f in zip(res, fins):
             r.update(f)
-            r["accepted"] = accepted(r)
-        res.sort(key=lambda r: (not r["accepted"], -r.get("score_v2", 0)))
+            r["accepted"] = accepted(r, a.lateral)
+        res.sort(key=lambda r: (not r["accepted"], -score_key(r)))
         state["final"] = res
         state["champion"] = res[0] if res and res[0]["accepted"] else None
         out_json.write_text(json.dumps(state, indent=1))
@@ -218,26 +260,37 @@ def write_md(study_dir, state):
     L = ["# RANS acceptance", "",
          "Low-fidelity winners flown on their own RANS polar (5 m/s, alpha 0-16 deg). *Re-trimmed*: constant Cm shift "
          "back to the low-fi trim angle (an elevator tweak). *Final*: the shift converted into a real elevator angle, "
-         "new RANS sweep, flown without any shift. Accepted = RANS-only stable trim, margin >= 3 %, valid flights.", "",
+         "new RANS sweep, flown without any shift. Accepted = RANS-only stable trim, margin >= 3 %, valid flights; "
+         "with lateral criteria also RANS Cn_beta > 0 at the trim and no lateral mode of the RANS-anchored glide "
+         "doubling in less than 2 s.", "",
          "## Screen (re-trimmed)", "",
-         "| id | family | low-fi score | re-trimmed score | mean | worst | gusts | trim / margin | Cm shift |",
-         "|---|---|---|---|---|---|---|---|---|"]
-    for r in sorted(state.get("screen", []), key=lambda r: -r.get("score_v2", 0)):
+         "| id | family | low-fi score | re-trimmed score | mean | worst | gusts | disturbed | trim / margin | Cm shift "
+         "| RANS Cn_β | lateral T2 |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for r in sorted(state.get("screen", []), key=lambda r: -score_key(r)):
         t = (r.get("anchored_trim") or {}).get("5.0")
-        L.append("| %d | %s | %.2f | %.2f | %.1f m | %.1f m | %.1f m | %s | %+.3f |" % (
-            r["id"], r["family"], r["lofi_score"], r.get("score_v2", 0), r.get("distance", 0), r.get("worst", 0),
-            r.get("gust_mean", 0), "%.1f° / %.0f %%" % (t["alpha"], 100 * t["sm"]) if t else "none", r.get("cm_shift", 0)))
+        la = r.get("lateral") or {}
+        L.append("| %d | %s | %.2f | %.2f | %.1f m | %.1f m | %.1f m | %.1f m | %s | %+.3f | %s | %s |" % (
+            r["id"], r["family"], r["lofi_score"], score_key(r), r.get("distance", 0), r.get("worst", 0),
+            r.get("gust_mean", 0), r.get("disturbed") or 0, "%.1f° / %.0f %%" % (t["alpha"], 100 * t["sm"]) if t else "none",
+            r.get("cm_shift", 0), "%+.4f" % r["rans_Cn_beta"] if r.get("rans_Cn_beta") is not None else "-",
+            ("%.1f s" % la["t2"] if np.isfinite(la["t2"]) else "stable") if la.get("t2") is not None else "-"))
     L += ["", "## Final (foldable re-trimmed designs, own RANS sweep, no shift)", "",
-          "| id | from | family | elevator | RANS trim / margin | score | mean | worst | gusts | accepted |",
-          "|---|---|---|---|---|---|---|---|---|---|"]
+          "| id | from | family | elevator | RANS trim / margin | RANS Cn_β | lateral T2 | score | mean | worst | gusts "
+          "| disturbed | accepted |",
+          "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in state.get("final", []):
         t = r.get("rans_trim")
-        L.append("| %d | %d | %s | %.1f° → %.1f° | %s | %.2f | %.1f m | %.1f m | %.1f m | %s |" % (
+        la = r.get("lateral") or {}
+        L.append("| %d | %d | %s | %.1f° → %.1f° | %s | %s | %s | %.2f | %.1f m | %.1f m | %.1f m | %.1f m | %s |" % (
             r["id"], r["from"], r["family"], r["elevator_from"], r["elevator"],
-            "%.1f° / %.0f %%" % (t["alpha"], 100 * t["sm"]) if t else "none", r.get("score_v2", 0),
-            r.get("distance", 0), r.get("worst", 0), r.get("gust_mean", 0), "yes" if r["accepted"] else "no"))
+            "%.1f° / %.0f %%" % (t["alpha"], 100 * t["sm"]) if t else "none",
+            "%+.4f" % r["rans_Cn_beta"] if r.get("rans_Cn_beta") is not None else "-",
+            ("%.1f s" % la["t2"] if np.isfinite(la["t2"]) else "stable") if la.get("t2") is not None else "-",
+            score_key(r), r.get("distance", 0), r.get("worst", 0), r.get("gust_mean", 0), r.get("disturbed") or 0,
+            "yes" if r["accepted"] else "no"))
     c = state.get("champion")
-    L += ["", "**Champion:** " + (f"design {c['id']} ({c['family']}), score {c['score_v2']:.2f}, mean {c['distance']:.1f} m"
+    L += ["", "**Champion:** " + (f"design {c['id']} ({c['family']}), score {score_key(c):.2f}, mean {c['distance']:.1f} m"
                                   if c else "none accepted")]
     (study_dir / "report" / "acceptance.md").write_text("\n".join(L) + "\n", encoding="utf-8")
 

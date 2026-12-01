@@ -12,6 +12,27 @@ current one, including the study's headline result. Branch: `structural-model`. 
 
 ## Summary
 
+> **Addendum 2026-12-01: the "no stable trim" verdict below was an artefact of the load model, not the structure.**
+> Every RANS case deforms the paper with the *VLM* loads (modal aeroelastic solution) and then freezes that shape.
+> - **The evidence.** The coupled URANS flight with v2b trimmed at α 5–6.6° and Cm ≈ 0. A static fluid–structure
+>   iteration with steady RANS (`scripts/rans_static_fsi.py`) gave the following at 5 m/s:
+>
+>   | | shape from VLM loads | shape from CFD loads (converged, 4 iterations) |
+>   |---|---|---|
+>   | v2b, α 6° / 10° | deflection 2.8 / 5.8 mm, Cm +0.022 / +0.018 → **no trim**, margin 2 % | 1.0 / 1.5 mm, Cm −0.006 / −0.033 → **trim ≈ 5.0°, margin 12.2 %** |
+>   | v1, α 6° / 10° | 1.8 / 5.8 mm, Cm +0.007 / −0.011 → margin 9.6 % | 0.55 / 2.4 mm, Cm −0.003 / −0.032 → trim ≈ 5.6°, margin 13.1 % |
+>
+>   CL is 15–50 % higher on the consistent shapes.
+> - **The cause.** The VLM's load distribution drives the two first bending modes about 3× harder than the RANS
+>   pressure on the same shape. The modes above them even get the opposite sign. About a quarter of the excess is
+>   the edge vortex-lift analogy; the rest is the VLM's distribution plus aero-structural feedback, which grows for
+>   the softer structures.
+> - **The consequence.** With CFD-consistent shapes v1 and v2b give almost the same pitch stability for the
+>   champion, so the structural model matters far less than §4–5 concluded. The study's RANS data (v1) were
+>   biased: Cm too nose-up by about 0.01, CL too low. That was *conservative*: the champion's margin was
+>   underestimated.
+> - **Fix (proposed).** One or two static FSI iterations per RANS case, or a calibrated modal-load factor (see §8).
+
 * **Both review points are confirmed.**
   - Stacked layers: v1 ties every node in 3D to the nearest *flat* triangle of the facing layer. That locks: a
     two-layer stack comes out between 2.6 D and 5.9 D depending on the mesh size, which is not physics.
@@ -191,6 +212,47 @@ Lift at 8° (RANS): champion 0.258 / 0.185 / 0.208, arrow 0.162 / 0.105 / 0.138 
    must be stable under both v2 and v2b.
 3. Optional model refinements: orthotropic paper (grain direction), an interlayer friction/slip modulus, and a
    geometrically nonlinear static check at higher speeds.
+
+## 8 Addendum: CFD-consistent elastic shapes (2026-12-01)
+
+**Trigger.** The v2b coupled URANS flight (`docs/URANS_FLIGHT.md`) flew longitudinally stable at α 5–6.6° with
+Cm ≈ 0. The steady v2b RANS sweep of the same design gives Cm ≈ +0.02 at every angle. The difference between the
+two is the elastic shape:
+- the URANS deforms the paper with its own surface pressure;
+- every steady RANS of the study and of this review deforms it with the VLM loads and freezes it.
+
+**Static fluid–structure iteration** (`scripts/rans_static_fsi.py`): RANS → CFD paper pressure → panels → nodal
+loads with inertia relief → η = Q/ω² → relaxed (0.7) new shape → RANS … Shape changes are < 3 % after 4 iterations.
+Results for champion 591 at 5 m/s are in the addendum table at the top. Static margins come from the 6° and 10°
+points.
+
+| | VLM-load shapes | CFD-consistent shapes |
+|---|---|---|
+| v1 | 9.6 % | 13.1 % (trim ≈ 5.6°) |
+| v2b | 2.4 %, Cm > 0 everywhere (no trim) | 12.2 % (trim ≈ 5.0°) |
+
+**Diagnosis.**
+- On the same (VLM-load) shape, the generalised force of the two bending modes (24 Hz, v1) is about 3× larger from
+  the VLM than from the RANS pressure, and modes 3–4 even change sign.
+- Without the edge-suction vortex-lift analogy, the VLM deflection at 10° falls from 5.8 to 4.7 mm, against
+  2.4 mm with RANS loads. About a quarter of the excess is that edge loading at the tips; the rest is the VLM's
+  load distribution.
+- The softer the structure, the more the aerodynamic stiffness feeds the error back (v2b: 3.7× the consistent
+  deflection).
+
+**Consequences.**
+1. The structural model was blamed for an effect of the *aerodynamic load model*. With CFD-consistent shapes the
+   champion is pitch-stable under v1 and v2b alike. The measurement question of §6 is still open, but its stakes
+   are much smaller.
+2. All study RANS data (v1) are on over-deflected shapes. At moderate α, Cm was too nose-up by about 0.01 and CL
+   too low by 15–20 %. Static margins were underestimated, so the study was conservative on pitch stability.
+   Absolute trims and the calibration offsets are affected.
+3. Fix options:
+   - (a) one or two FSI iterations per RANS case (2–3× CFD cost);
+   - (b) a modal-load correction of the VLM fitted on FSI runs (cheap, but needs more designs);
+   - (c) RANS on the rigid shape plus an aeroelastic increment.
+
+   Option (a) is the clean one for the acceptance stage.
 
 ## Reproduce
 

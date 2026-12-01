@@ -206,7 +206,8 @@ def build_table(plane, alphas=None, betas=None, speeds=None, aeroelastic: bool =
         calib = load_active()
     if calib:
         from ..surrogate.calib import apply as apply_calib
-        C = apply_calib(C, alphas, AR, calib)
+        C = apply_calib(C, alphas, AR, calib, betas=betas,
+                        winglet=float(dict(plane.design.params).get("winglet", 0.0)))
     # post-stall blend towards flat-plate normal-force behaviour
     lat = vlm.lat
     wz = lat.area * np.abs(lat.n[:, 2])

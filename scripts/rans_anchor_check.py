@@ -5,6 +5,10 @@ longitudinal coefficients (CX, CZ, Cm) match the RANS points at beta = 0, V = 5 
 the unmodified table over 10 deg outside the RANS range, the same shift applied at every speed and sideslip).  Then
 trim / static margin are recomputed and the study's standard throws + gust throws are flown.
 
+Lateral (run 8+): if the design has RANS sideslip runs, the table's sideslip derivatives are shifted onto them
+(``anchor.anchor_lateral``) and the lateral modes of the anchored glide are reported (``study.lateral_check``); the
+RANS Cn_beta at the RANS trim angle is reported as ``rans_Cn_beta`` (weathercock stability, must be > 0).
+
 ``--retrim``: like a thrower bending the elevator, a constant Cm shift puts the anchored trim back at the
 low-fidelity trim angle (RANS slope kept, absolute Cm offset removed - VLM and RANS Cm differ by ~0.01-0.03).
 
@@ -24,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 
-from paperfold.flight.anchor import anchor_table, rans_points, rans_trim  # noqa: E402
+from paperfold.flight.anchor import anchor_lateral, anchor_table, rans_lateral, rans_points, rans_trim  # noqa: E402
 
 
 def check(did, retrim=False):
@@ -52,26 +56,30 @@ def check(did, retrim=False):
         raw = {V: tab.trim(V, 2.0, 16.0) for V in (5.0, 6.5)}
         cm_shift = anchor_table(tab, pts, retrim_alpha=raw[5.0]["alpha"] if retrim and raw[5.0] is not None else None)
         out["cm_shift"] = cm_shift
+        lat = rans_lateral(did)
+        rt = rans_trim(pts)
+        if lat:
+            out["rans_lateral"] = {str(k): v for k, v in lat.items()}
+            out["lateral_anchor"] = anchor_lateral(tab, lat)
+            if rt is not None:
+                al = np.array(sorted(lat))
+                out["rans_Cn_beta"] = float(np.interp(rt["alpha"], al, [lat[a]["Cn_beta"] for a in al]))
+                out["rans_Cl_beta"] = float(np.interp(rt["alpha"], al, [lat[a]["Cl_beta"] for a in al]))
+        lc = study.lateral_check(tab)
+        out["lateral"] = {k: v for k, v in lc.items() if k != "modes"}
         anch = {V: tab.trim(V, 2.0, 20.0) for V in (5.0, 6.5)}
-        sim = FlightSim(tab)
-        dists, ok_all = [], True
-        for th in study.THROWS:
-            st = sim.run(Launch(**th))["stats"]
-            ok = st["landed"] and not st.get("diverged") and abs(st["lateral_drift"]) < 5 and st.get("energy_ok", True)
-            ok_all &= bool(ok)
-            dists.append(float(st["distance"]) if ok else 0.0)
-        gd = []
-        for seed in study.GUST_SEEDS:
-            st = sim.run(Launch(**study.THROWS[0]), Wind(gust_sigma=0.4, gust_length=3.0, seed=seed))["stats"]
-            ok = st["landed"] and not st.get("diverged") and abs(st["lateral_drift"]) < 8
-            gd.append(float(st["distance"]) if ok else 0.0)
-        res = {"distance": float(np.mean(dists)), "worst": float(np.min(dists)), "gust_mean": float(np.mean(gd))}
+        fl = study.fly_scores(tab)
+        ok_all = fl.pop("valid")
+        dists = fl["dists"]
+        res = {k: fl[k] for k in ("distance", "worst", "gust_mean", "disturbed", "disturbed_dists", "disturbed_info")
+               if k in fl}
         out.update(
             rans=[(float(a), pts[a]["CL"], pts[a]["CD"], pts[a]["Cm"]) for a in sorted(pts)],
             rans_trim=rans_trim(pts),
             raw_trim={str(V): (t and {"alpha": t["alpha"], "sm": t["sm"], "LD": t["LD"]}) for V, t in raw.items()},
             anchored_trim={str(V): (t and {"alpha": t["alpha"], "sm": t["sm"], "LD": t["LD"]}) for V, t in anch.items()},
-            dists=dists, valid=bool(ok_all), score_v2=study.score_of(dict(res, valid=ok_all), "v2"), **res)
+            dists=dists, valid=bool(ok_all), score_v2=study.score_of(dict(res, valid=ok_all), "v2"),
+            score=study.score_of(dict(res, valid=ok_all)), score_version=study.SCORE, **res)
     except Exception as e:
         out["why"] = f"{type(e).__name__}: {e}"
     return out

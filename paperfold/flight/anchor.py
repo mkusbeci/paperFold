@@ -11,6 +11,7 @@ from __future__ import annotations
 import numpy as np
 
 TAPER = 10.0
+LAT = (("CY", 1), ("Cl", 3), ("Cn", 5))
 
 
 def rans_points(design_id: int, V: float = 5.0) -> dict:
@@ -59,3 +60,47 @@ def anchor_table(tab, pts: dict, V: float = 5.0, retrim_alpha: float | None = No
         tab.C[4] += shift
     tab.meta.setdefault("corrections", []).append("rans_anchor" + ("+retrim" if retrim_alpha is not None else ""))
     return shift
+
+
+def rans_lateral(design_id: int, V: float = 5.0) -> dict:
+    """{alpha: {CY_beta, Cl_beta, Cn_beta} per rad} from a design's finished RANS sideslip runs at speed V.
+    Odd coefficients: derivative = (C(beta) - C(0)) / beta, with C(0) from a beta = 0 run at the same alpha if there
+    is one (removes the small asymmetry of the baffle mesh), else C(0) = 0; pairs at +-beta are averaged."""
+    from ..surrogate import db
+    rows = db.q("select alpha, beta, cfd from cfd_runs where design_id=? and status='done' and abs(V-?)<0.01 and "
+                "aeroelastic=1 order by alpha", (design_id, V))
+    zero = {round(float(r["alpha"]), 3): db.loads(r["cfd"]) for r in rows if r["beta"] == 0}
+    acc: dict = {}
+    for r in rows:
+        if abs(r["beta"]) < 0.5:
+            continue
+        c = db.loads(r["cfd"])
+        a = round(float(r["alpha"]), 3)
+        c0 = zero.get(a, {})
+        b = np.radians(r["beta"])
+        acc.setdefault(a, []).append({f"{k}_beta": (c[k] - c0.get(k, 0.0)) / b for k, _ in LAT})
+    return {a: {k: float(np.mean([d[k] for d in v])) for k in v[0]} for a, v in acc.items()}
+
+
+def anchor_lateral(tab, derivs: dict, V: float = 5.0, a_full: float = 16.0) -> dict:
+    """Shift the table's sideslip derivatives (CY, Cl, Cn per rad) onto RANS values at the RANS angles (in place).
+
+    The increment is odd in beta (linear), interpolated in alpha between the RANS angles, constant outside them up to
+    ``a_full`` and tapered to zero over ``TAPER`` deg beyond (no RANS data there). Returns the increments applied."""
+    al = np.array(sorted(derivs))
+    if not len(al):
+        return {}
+    db_ = np.radians(5.0)
+    inc = {}
+    for k, idx in LAT:
+        tv = np.array([(tab.coeffs(a, 5.0, V)[idx] - tab.coeffs(a, -5.0, V)[idx]) / (2 * db_) for a in al])
+        inc[k] = np.array([derivs[a][f"{k}_beta"] for a in al]) - tv
+    bet = np.radians(tab.beta)
+    for i, a in enumerate(tab.alpha):
+        w = 1.0 if abs(a) <= a_full else max(0.0, 1.0 - (abs(a) - a_full) / TAPER)
+        if w <= 0:
+            continue
+        for k, idx in LAT:
+            tab.C[idx, i] += w * np.interp(a, al, inc[k])[None] * bet[:, None]
+    tab.meta.setdefault("corrections", []).append("rans_lateral")
+    return {k: v.tolist() for k, v in inc.items()} | {"alpha": al.tolist()}

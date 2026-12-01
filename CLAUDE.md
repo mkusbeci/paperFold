@@ -272,6 +272,35 @@ check `data/logs/train_loop_3.log` and the Train page.
     (VLM -0.011) and Cl_beta -0.033 (VLM -0.077).
   - The study's throws and tables are symmetric and the RANS acceptance anchors only CX/CZ/Cm, so lateral stability
     was never tested - add Cn_beta > 0 / spiral criteria and disturbed throws to the acceptance.
+* **Lateral-directional stability (2026-12-01, docs/LATERAL_STABILITY.md, run 8):** the VLM over-predicts the dihedral
+  effect Cl_beta on designs with sharp free tips (no winglet: RANS 0.25-0.5 of the VLM; within 0.02 with winglets >= 3 mm)
+  -> lateral term in `surrogate/calib.py` (dCl_beta = (m + n exp(-winglet/3 mm)) CL, LOO 0.027 vs 0.055; Cn_beta not
+  corrected, no form passed the gate). `flight/stability.py`: glide trim + linearised 6-DOF modes (roll / spiral /
+  Dutch roll). Strong (VLM) Cl_beta made the directionally unstable champion look dynamically stable; with the
+  calibration its Dutch roll doubles in 1.06 s. `scripts/lateral_validation.py` reproduces the URANS departure
+  qualitatively (slower). Study score v3 (+0.15 disturbed throws: 10 deg bank / 5 deg sideslip + 20 deg/s yaw, forward
+  distance), validity requires lateral T2 >= 2 s; stage C adds a sideslip RANS run per hall-of-fame design; acceptance
+  needs RANS Cn_beta > 0 at the trim and stable lateral modes on the RANS-anchored table (`anchor.anchor_lateral`).
+  `Launch` gained `sideslip`, `yaw_rate`. Run 8 = `scripts/run8_pipeline.sh` (seeded from run 7).
+* **Boundary-layer mesh / transition model (2026-12-01):** snappyHexMesh adds **0 prism layers** on a zero-thickness
+  baffle (medial-axis check) - use `refineWallLayer` passes instead (`CFDSettings.layers`, serial meshing; a few snapped
+  polyhedral cells cannot be cut and stay coarse). `kOmegaSSTLM` needs fields ReThetat / gammaInt; v14's SST has no
+  decayControl -> ambient k / omega sources via fvModels `semiImplicitSource` (Spalart-Rumsey). T3A tutorial check:
+  `data/cfd_bl/T3A`. Study script: `scripts/bl_mesh_study.py`. Split only *hex* wall cells (topoSet shapeToCell;
+  splitting snapped polyhedra gave negative volumes -> FPE). **Result (docs/BL_TRANSITION.md):** SST, SST-LM and
+  laminar agree within 0.5 % on the refined mesh (boundary layers effectively laminar at Re 1e5); the wall-function
+  study mesh under-predicts viscous drag ~45 % (CD -0.01, 20-35 %), CL/Cm almost unchanged -> study distances ~15-20 %
+  optimistic, champion/arrow ratio 1.64 -> 1.53 (ranking robust). Grid-converged to ~1 %.
+* **VLM-load elastic shapes are wrong (2026-12-01, STRUCTURE_REVIEW.md §8):** every RANS case deforms the paper with
+  the VLM modal solution and freezes it; the VLM loads drive the bending modes ~3x harder than the RANS pressure
+  (edge vortex lift ~1/4 of it). `scripts/rans_static_fsi.py` (steady RANS <-> modal structure, 4 iterations):
+  champion 591 margin v1 9.6 -> 13.1 %, v2b 2.4 % (no trim) -> 12.2 % (trim ~5 deg); CL +15-50 %, Cm ~ -0.01 at
+  moderate alpha. The review's "no stable trim with measured stiffness" was this artefact (the v2b URANS flight
+  trimmed at 5-6.6 deg). Study RANS data are biased conservative in pitch. Fix not yet in the pipeline (proposed:
+  FSI iterations in acceptance). v2b URANS flight: `data/urans_flight/591_v2b_throw0` (lateral departure, 6.1 m).
+* **Tower throw (2026-12-01):** `scripts/tower_compare.py` flies one design from 10 m with vlm / gp / calibrated /
+  rans / rans_bl (+ rans_fsi) tables and overlays the URANS flight (`urans_flight.py --height 10`, arrow 463 at
+  `data/urans_flight/463_v1_throw0_h10`); archive `11_tower_throw`.
 * **Final soundtrack (chosen by the author, 2026-11-28):** `01_full_workflow_v2_B` → `05_short_clips_and_reels_B` →
   `02_ultimate_study_A`, `--switch-chapters 4,8 --xfade 4` (tracks in `<promo>/soundtracks/`), output
   `<promo>/final/paperfold_final_music.mp4`. Run 7's video (409 s, slot slides) needs `--switch 123.6,286.5`: track 2 is

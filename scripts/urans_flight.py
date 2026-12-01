@@ -51,6 +51,8 @@ class Coupled:
         self.params = db.get_design(a.design)["params"]
         self.plane, self.am, self.mm = pl.lofi_model(self.params)
         self.throw = dict(study.THROWS[a.throw])
+        if getattr(a, "height", None):                          # e.g. a 10 m tower throw
+            self.throw["height"] = float(a.height)
         self.m = float(self.plane.mass)
         self.I = G2B @ self.plane.inertia @ G2B.T
         self.Iinv = np.linalg.inv(self.I)
@@ -327,6 +329,7 @@ def main():
     ap.add_argument("--throw", type=int, default=0)
     ap.add_argument("--chunk", type=float, default=0.01)
     ap.add_argument("--tmax", type=float, default=4.0)
+    ap.add_argument("--height", type=float, default=None, help="release height (m), default the throw's 1.8 m")
     ap.add_argument("--procs", type=int, default=12)
     ap.add_argument("--out", default="")
     ap.add_argument("--resume", action="store_true")
@@ -334,7 +337,8 @@ def main():
     ap.add_argument("--relax", type=float, default=0.5, help="under-relaxation of the quasi-static elastic update")
     a = ap.parse_args()
     if not a.out:
-        a.out = str(ROOT / "data" / "urans_flight" / f"{a.design}_{a.structure}_throw{a.throw}")
+        a.out = str(ROOT / "data" / "urans_flight" / (f"{a.design}_{a.structure}_throw{a.throw}"
+                                                      + (f"_h{a.height:g}" if a.height else "")))
     Coupled(a).run()
 
 

@@ -20,8 +20,17 @@ Score of a design ("ultimate" = far AND forgiving):
     time       mean time aloft
     gust       mean distance of the 6.5 m/s throw in 3 gust realisations (sigma 0.4 m/s, L 3 m)
     score v1   = 0.6 * mean + 0.4 * worst                          (run 4)
-    score v2   = 0.45 * mean + 0.25 * worst + 0.30 * gust          (run 5+, default)
+    score v2   = 0.45 * mean + 0.25 * worst + 0.30 * gust          (run 5-7)
+    disturbed  mean *forward* distance (along the launch heading) of the 6.5 m/s throw released with a disturbance:
+               10 deg bank / 5 deg sideslip + 20 deg/s yaw rate                  (run 8+)
+    score v3   = 0.40 * mean + 0.20 * worst + 0.25 * gust + 0.15 * disturbed     (run 8+, default)
     (invalid / tumbling designs score 0)
+
+Validity (run 8+): static pitch stability (stable trim at 2-16 deg, margin >= 3 % at 5 and 6.5 m/s) and lateral-
+directional dynamic stability of the trimmed glide (``flight.stability``: no lateral mode doubling faster than
+LAT_T2_MIN). Run 7's champion turned through 112 deg in the coupled URANS flight: it is directionally unstable, which
+symmetric throws on mirror-symmetric tables never showed; the VLM also over-predicted its dihedral effect Cl_beta
+(now calibrated against RANS sideslip runs, ``surrogate.calib``).
 
 Run:  uv run python -m paperfold.study [--hours 22] [--workers 4] [--out data/study_run5] [--score v2]
       [--seed-from data/study_run4]
@@ -43,18 +52,87 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(os.environ.get("PAPERFOLD_STUDY_OUT", ROOT / "data" / "study"))
 THROWS = [dict(speed=6.5, pitch=3.0, height=1.8), dict(speed=5.0, pitch=0.0, height=1.8),
           dict(speed=8.0, pitch=6.0, height=1.8)]
-SCORE = os.environ.get("PAPERFOLD_STUDY_SCORE", "v2")   # set by main(); see module docstring
+DISTURBED = [dict(THROWS[0], bank=10.0), dict(THROWS[0], sideslip=5.0, yaw_rate=20.0)]
+SCORE = os.environ.get("PAPERFOLD_STUDY_SCORE", "v3")   # set by main(); see module docstring
 GUST_SEEDS = (1, 2, 3)
 STABILITY = os.environ.get("PAPERFOLD_STUDY_STABILITY", "1") == "1"   # require static pitch stability (run 5+)
 MIN_MARGIN = 0.03
+LATERAL = os.environ.get("PAPERFOLD_STUDY_LATERAL", "1") == "1"    # require lateral-directional stability (run 8+)
+LAT_T2_MIN = 2.0          # s: slowest acceptable time to double of a lateral mode (a throw lasts ~3-4 s)
 
 
 def score_of(res: dict, score: str | None = None) -> float:
     if not res.get("valid"):
         return 0.0
-    if (score or SCORE) == "v1" or res.get("gust_mean") is None:
+    sc = score or SCORE
+    if sc == "v1" or res.get("gust_mean") is None:
         return float(0.6 * res["distance"] + 0.4 * res["worst"])
-    return float(0.45 * res["distance"] + 0.25 * res["worst"] + 0.30 * res["gust_mean"])
+    if sc == "v2" or res.get("disturbed") is None:
+        return float(0.45 * res["distance"] + 0.25 * res["worst"] + 0.30 * res["gust_mean"])
+    return float(0.40 * res["distance"] + 0.20 * res["worst"] + 0.25 * res["gust_mean"] + 0.15 * res["disturbed"])
+
+
+def lateral_check(tab) -> dict:
+    """Lateral-directional modes of the trimmed glide at 5 m/s from a table (``flight.stability``)."""
+    from .flight.sim import FlightSim
+    from .flight.stability import modes
+    m = modes(FlightSim(tab), 5.0)
+    if m is None:
+        return {"ok": False, "why": "no steady glide found"}
+    d = m["derivatives"]
+    out = {"t2": m["lat_t2"], "eig": m["lat_eig"], "Cl_beta": d["Cl_beta"], "Cn_beta": d["Cn_beta"],
+           "CY_beta": d["CY_beta"], "Cn_r": d["Cn_r"], "glide_alpha": m["trim"]["alpha"], "glide_V": m["trim"]["V"],
+           "modes": m["lat"]}
+    out["ok"] = bool(m["lat_t2"] >= LAT_T2_MIN)
+    if not out["ok"]:
+        z = max(m["lat_eig"], key=lambda e: e[0])
+        kind = "Dutch roll" if abs(z[1]) > 1e-6 else "spiral / directional"
+        out["why"] = f"laterally unstable: {kind} mode doubles in {m['lat_t2']:.2f} s (< {LAT_T2_MIN:.0f} s)"
+    return out
+
+
+def fly_scores(tab, score: str | None = None, gusts: bool = True) -> dict:
+    """The study's flights on a table: standard throws, gust throws, disturbed throws (score v3). Returns the score
+    inputs (distance, worst, time, dists, gust_mean/min, disturbed, valid, why)."""
+    from .flight.sim import FlightSim, Launch, Wind
+    score = score or SCORE
+    sim = FlightSim(tab)
+    out = {"why": None}
+    dists, times, landed = [], [], True
+    for th in THROWS:
+        o = sim.run(Launch(**th))
+        st = o["stats"]
+        ok = st["landed"] and not st.get("diverged") and st["distance"] < 60 and abs(st["lateral_drift"]) < 5 \
+            and st.get("energy_ok", True)
+        if not st.get("energy_ok", True):
+            out["why"] = f"energy gain {st.get('energy_gain', 0):.1f} J/kg (unphysical)"
+        landed &= bool(ok)
+        dists.append(st["distance"] if ok else 0.0)
+        times.append(st["flight_time"] if ok else 0.0)
+    out.update(valid=bool(landed), distance=float(np.mean(dists)), worst=float(np.min(dists)),
+               time=float(np.mean(times)), dists=[float(x) for x in dists])
+    if gusts:
+        gd = []
+        for seed in GUST_SEEDS:
+            st = sim.run(Launch(**THROWS[0]), Wind(gust_sigma=0.4, gust_length=3.0, seed=seed))["stats"]
+            ok = st["landed"] and not st.get("diverged") and st["distance"] < 60 and abs(st["lateral_drift"]) < 8
+            gd.append(st["distance"] if ok else 0.0)
+        out["gust_mean"] = float(np.mean(gd))
+        out["gust_min"] = float(np.min(gd))
+    if score not in ("v1", "v2"):
+        dd, info = [], []
+        for th in DISTURBED:
+            o = sim.run(Launch(**th))
+            st = o["stats"]
+            ok = st["landed"] and not st.get("diverged") and st.get("energy_ok", True)
+            x = float(o["x"][-1] - o["x"][0])         # forward distance along the launch heading
+            dd.append(max(x, 0.0) if ok else 0.0)
+            info.append({"x": x, "y": float(o["y"][-1]), "heading": float(o["yaw"][-1]),
+                         "max_bank": float(np.max(np.abs(o["roll"])))})
+        out["disturbed"] = float(np.mean(dd))
+        out["disturbed_dists"] = dd
+        out["disturbed_info"] = info
+    return out
 
 
 def log(*a):
@@ -108,7 +186,7 @@ def clip(family: str, p: dict) -> dict:
 
 # --------------------------------------------------------------------------- evaluation (worker)
 def evaluate(params: dict, use_surrogate: bool = False, gusts: bool | None = None, score: str | None = None,
-             require_stability: bool | None = None) -> dict:
+             require_stability: bool | None = None, require_lateral: bool | None = None) -> dict:
     """Fold, check the rules, build the aero table, fly the standard throws."""
     import torch
     torch.set_num_threads(1)
@@ -122,6 +200,8 @@ def evaluate(params: dict, use_surrogate: bool = False, gusts: bool | None = Non
         gusts = score != "v1"
     if require_stability is None:
         require_stability = STABILITY
+    if require_lateral is None:
+        require_lateral = LATERAL and score not in ("v1", "v2")
     res = {"params": params, "family": params.get("family", "classic"), "valid": False, "score": 0.0}
     try:
         d = build(params)
@@ -161,33 +241,24 @@ def evaluate(params: dict, use_surrogate: bool = False, gusts: bool | None = Non
                     return res
             res["static_margin"] = float(min(t["sm"] for t in stab.values()))
             res["trim_alpha_5"] = stab[5.0]["alpha"]
+        if require_lateral:
+            lc = lateral_check(tab)
+            res["lateral"] = {k: v for k, v in lc.items() if k != "modes"}
+            if not lc["ok"]:
+                res["why"] = lc["why"]
+                res["seconds"] = time.time() - t0
+                return res
         # multi-fidelity correction: the RANS calibration is built into the table (build_table, surrogate.calib);
         # use_surrogate only records which calibration was active (stage D re-ranks after its refit in stage C)
         res["calibration"] = tab.meta.get("calib")
-        sim = FlightSim(tab)
-        dists, times, landed = [], [], True
-        for th in THROWS:
-            o = sim.run(Launch(**th))
-            st = o["stats"]
-            ok = st["landed"] and not st.get("diverged") and st["distance"] < 60 and abs(st["lateral_drift"]) < 5                 and st.get("energy_ok", True)
-            if not st.get("energy_ok", True):
-                res["why"] = f"energy gain {st.get('energy_gain', 0):.1f} J/kg (unphysical)"
-            landed &= bool(ok)
-            dists.append(st["distance"] if ok else 0.0)
-            times.append(st["flight_time"] if ok else 0.0)
-        if gusts:
-            gd = []
-            for seed in GUST_SEEDS:
-                o = sim.run(Launch(**THROWS[0]), Wind(gust_sigma=0.4, gust_length=3.0, seed=seed))
-                st = o["stats"]
-                ok = st["landed"] and not st.get("diverged") and st["distance"] < 60 and abs(st["lateral_drift"]) < 8
-                gd.append(st["distance"] if ok else 0.0)
-            res["gust_mean"] = float(np.mean(gd))
-            res["gust_min"] = float(np.min(gd))
+        fl = fly_scores(tab, score, gusts)
+        why = fl.pop("why")
+        if why:
+            res["why"] = why
+        landed = fl.pop("valid")
+        res.update(fl)
         trim = tab.trim(5.0) or {}
-        res.update(valid=bool(landed), distance=float(np.mean(dists)), worst=float(np.min(dists)),
-                   time=float(np.mean(times)), dists=[float(x) for x in dists],
-                   trim_alpha=trim.get("alpha"), trim_LD=trim.get("LD"), mass=float(plane.mass),
+        res.update(valid=bool(landed), trim_alpha=trim.get("alpha"), trim_LD=trim.get("LD"), mass=float(plane.mass),
                    span=float(plane.extents()["span"]), length=float(plane.extents()["length"]), S=float(tab.S),
                    cuts=int(d.engine.n_cuts))
         res["score_version"] = score
@@ -376,6 +447,8 @@ class Study:
                 for a in alphas:
                     ids.append(db.add_run(did, a, 0.0, 5.0, True, "study", "study_verify"))
                 ids.append(db.add_run(did, 6.0, 0.0, 8.0, True, "study", "study_verify"))
+                if SCORE not in ("v1", "v2"):        # lateral: one sideslip run (odd coefficients, C(0) from the sweep)
+                    ids.append(db.add_run(did, 8.0, 5.0, 5.0, True, "study", "study_verify"))
             self.state["C_queued"] = len(ids)
             self.state["C_designs"] = [e["params"] for e in hof]
             self.save()
@@ -472,7 +545,8 @@ class Study:
             cv = rec["cv"]
             log(f"calibration refit ({why}): {rec['designs']} designs, n={rec['n']}, LOO-design RMSE Cm "
                 f"{cv['Cm_corr']:.4f} vs {cv['Cm_none']:.4f} (gate {cv['gate_Cm']}), CL {cv['CL_corr']:.4f} vs "
-                f"{cv['CL_none']:.4f} (gate {cv['gate_CL']}), version {rec['version']}")
+                f"{cv['CL_none']:.4f} (gate {cv['gate_CL']}), Cl_beta {cv.get('Clb_corr', float('nan')):.4f} vs "
+                f"{cv.get('Clb_none', float('nan')):.4f} (gate {cv.get('gate_lat')}), version {rec['version']}")
             self.state.setdefault("calibrations", []).append({"why": why, "version": rec["version"], "cv": cv})
             self.save()
 
@@ -513,9 +587,10 @@ def main():
     ap.add_argument("--hours", type=float, default=22.0)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--out", default=None, help="study folder (default data/study)")
-    ap.add_argument("--score", default="v2", choices=("v1", "v2"))
+    ap.add_argument("--score", default="v3", choices=("v1", "v2", "v3"))
     ap.add_argument("--seed-from", default=None, help="earlier study folder whose best designs seed stage A")
     ap.add_argument("--no-stability", action="store_true", help="do not require static pitch stability (run 4)")
+    ap.add_argument("--no-lateral", action="store_true", help="do not require lateral-directional stability (runs 1-7)")
     ap.add_argument("--no-cfd", action="store_true",
                     help="skip stage C (RANS verification + active learning; needs OpenFOAM): low fidelity only")
     ap.add_argument("--size", type=float, default=1.0,
@@ -529,6 +604,9 @@ def main():
     global STABILITY
     STABILITY = not a.no_stability
     os.environ["PAPERFOLD_STUDY_STABILITY"] = "1" if STABILITY else "0"
+    global LATERAL
+    LATERAL = not a.no_lateral
+    os.environ["PAPERFOLD_STUDY_LATERAL"] = "1" if LATERAL else "0"
     st = Study(a.workers, a.hours, no_cfd=a.no_cfd, size=a.size)
     st.state.setdefault("score", SCORE)               # the report states the score formula (was only set with --seed-from)
     st.save()
