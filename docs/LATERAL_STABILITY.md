@@ -123,4 +123,64 @@ Effect on the run-7 top designs (re-evaluated with the new rules):
 
 ## Results of run 8
 
-(to be filled in when the run has finished)
+`data/study_run8` (2026-12-01 08:50 → 2026-12-02 07:38, pipeline `scripts/run8_pipeline.sh`; report
+`report/report.md`, acceptance `report/acceptance.md`, arrow `report/arrow_rans.json`).
+
+**Search.**
+- 5,250 evaluations, 1,332 valid. Run 7 had 1,462 valid of 5,264, so the lateral rule cut few designs overall.
+  The lock family was hit hardest: 26 % valid, against 35 % for classic. No wide design is valid.
+- 112 RANS runs in stage C (incl. 16 sideslip runs) plus 6 active-learning rounds of 16.
+- Final calibration c7926e43 (n = 430 points on 89 designs):
+
+  | coefficient | LOO error, corrected | LOO error, uncorrected | gate |
+  |---|---|---|---|
+  | Cl_β | 0.027 | 0.048 | passed |
+  | CL | 0.029 | 0.040 | passed |
+  | Cm | 0.017 | 0.019 | closed (as in run 7) |
+
+**The fast model ranks classic designs first; RANS rejects them on lateral grounds.**
+- The low-fidelity hall of fame is all classic (top 10 at 14.3–14.7). Among the 12 acceptance candidates, the
+  four best classic designs (600, 717, 718, 719) have **RANS Cn_β < 0** at their trim (−0.0025 to −0.0054 per
+  rad): directionally unstable.
+- The fast model cannot see this. No Cn_β correction passed the calibration gate, so its Cn_β is the VLM's.
+  Classic designs pass the fast model's lateral-mode check.
+- The two classic candidates with Cn_β > 0 (604, 720) lose 1 point when re-trimmed on their RANS polar.
+- Every lock candidate has Cn_β = +0.009 to +0.022. They all carry real winglets (≈ 9 mm), which run 7's
+  champion (0.9 mm) did not.
+
+**Finalists** (own RANS sweep at 0–16° plus sideslip runs at 4, 8, 12°; all accepted):
+
+| id | from | elevator | RANS trim / margin | RANS Cn_β | Dutch roll (1/s, Hz) | spiral (1/s) | score v3 | mean | worst | gusts | disturbed |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **730** | 724 | 6.9° → 8.8° | 8.6° / 6 % | +0.0097 | −1.67, 1.7 | −0.52 | **14.67** | 14.8 m | 10.5 m | 17.3 m | 15.4 m |
+| 727 | 721 | 6.0° → 7.0° | 9.1° / 4 % | +0.0099 | −1.83, 1.7 | −0.63 | 14.60 | 15.3 m | 10.7 m | 15.8 m | 16.0 m |
+| 728 | 723 | 4.6° → 5.2° | 9.0° / 6 % | +0.0118 | −2.13, 1.8 | −0.71 | 14.24 | 14.9 m | 10.5 m | 15.2 m | 15.7 m |
+| 729 | 722 | 6.0° → 7.2° | 9.1° / 4 % | +0.0211 | −2.53, 1.9 | −0.69 | 13.45 | 13.8 m | 10.5 m | 15.2 m | 13.8 m |
+
+**Champion 730** (Nakamura lock): winglets 8.7 mm at 71°, anhedral 5°, elevator 8.8° on a 33 mm × 12.5 mm flap.
+- Its elevator is well inside the 15° slit limit; run 7's champion sat at the limit.
+- Geometry checks: no open creases, no paper-through-paper in any fold step, no fold-engine warnings.
+- Compared with run 7's 591: winglets 8.7 vs 0.9 mm, a smaller lock (lock_frac 0.14 vs 0.28), and a wider,
+  shorter elevator.
+
+**Baseline arrow 463** (RANS sweep plus sideslip runs at 4, 8, 12°):
+- Score v3 8.66: mean 9.9 m, worst 5.9 m, gusts 8.8 m, disturbed 8.9 m.
+- RANS Cn_β is −0.0085 at 4°, +0.0013 at 8° and +0.014 at 12°, so **−0.0063 at its trim (4.9°)**. The arrow
+  itself would fail the new acceptance.
+- Its RANS-anchored lateral modes are still stable at 5 m/s (Dutch roll −1.5 1/s, 1.0 Hz): the roll damping
+  carries it.
+
+**Headline:**
+
+| | champion 730 | arrow 463 | gain |
+|---|---|---|---|
+| score v3 | 14.67 | 8.66 | +69 % |
+| mean distance | 14.8 m | 9.9 m | +50 % |
+| disturbed throws | 15.4 m | 8.9 m | +73 % |
+
+- Run 7's headline (+64 % mean) came from a design that is directionally unstable (it turned and landed at
+  7.6 m in the coupled URANS flight).
+- Run 8's champion is weathercock-stable in RANS, with all lateral modes damped. Its mean distance is 1.4 m
+  shorter than 591's quasi-steady 16.2 m; that is the price of the winglets and the lower elevator.
+- Not yet done: a coupled URANS flight of 730 (the decisive check, ~2 h), and FSI shapes in the acceptance
+  (CLAUDE.md). The default structural model is still v1.

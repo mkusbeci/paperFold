@@ -282,6 +282,13 @@ check `data/logs/train_loop_3.log` and the Train page.
   distance), validity requires lateral T2 >= 2 s; stage C adds a sideslip RANS run per hall-of-fame design; acceptance
   needs RANS Cn_beta > 0 at the trim and stable lateral modes on the RANS-anchored table (`anchor.anchor_lateral`).
   `Launch` gained `sideslip`, `yaw_rate`. Run 8 = `scripts/run8_pipeline.sh` (seeded from run 7).
+  **Run 8 result (2026-12-02, `data/study_run8`, branch only):** 5,250 evaluations, 1,332 valid; calibration c7926e43
+  (Cl_beta + CL gates open, Cm closed). The fast model ranks classic first, but the best classic candidates have RANS
+  Cn_beta < 0 (the calibration does not correct Cn_beta) -> rejected. Champion **730** (lock, from 724, winglets
+  8.7 mm, elevator 8.8 deg), RANS trim 8.6 deg / 6 %, Cn_beta +0.0097, all lateral modes damped, score v3 14.67, mean
+  14.8 m vs arrow 8.66 / 9.9 m (+69 % score, +50 % mean). The arrow has Cn_beta -0.0063 at its trim (would fail the
+  acceptance). Results in docs/LATERAL_STABILITY.md. Not yet in STUDY_RESULTS.md / PDF / final video (main branch
+  still presents run 7).
 * **Boundary-layer mesh / transition model (2026-12-01):** snappyHexMesh adds **0 prism layers** on a zero-thickness
   baffle (medial-axis check) - use `refineWallLayer` passes instead (`CFDSettings.layers`, serial meshing; a few snapped
   polyhedral cells cannot be cut and stay coarse). `kOmegaSSTLM` needs fields ReThetat / gammaInt; v14's SST has no
@@ -301,10 +308,11 @@ check `data/logs/train_loop_3.log` and the Train page.
 * **Tower throw (2026-12-01, docs/URANS_FLIGHT.md "Third flight"):** `scripts/tower_compare.py` flies one design
   from 10 m with vlm / gp / calibrated / rans / rans_bl / rans_fsi tables (+ linear lateral modes) and overlays the
   URANS flight (`urans_flight.py --height 10`); `scripts/tower_video.py` renders the comparison. Arrow 463: VLM 46.6,
-  GP 46.9, fast model 52.9, RANS-anchored 44.1, resolved wall 29.5, CFD-consistent shapes 37.9, **URANS 32.8 m**.
+  GP 42.6, fast model 52.4, RANS-anchored 44.2, resolved wall 29.5, CFD-consistent shapes 38.1, **URANS 32.8 m**.
   The URANS follows the CFD-consistent-shapes table within a few % (alpha, V, CL, CD) until a growing roll
-  oscillation (~0.85 Hz, bank to 54 deg) steepens the last 1.5 s; the linear Dutch roll goes marginal at low alpha /
-  high V (Re -0.01 at 8 m/s on the FSI table). Tables without RANS trim 2-3 deg too high (Cm uncorrected). The
+  oscillation (~0.85 Hz, bank to 54 deg) steepens the last 1.5 s; the linear Dutch roll (RANS lateral anchors) is
+  -0.18 1/s at 0.86 Hz on the FSI table: the arrow is directionally unstable at low alpha (RANS Cn_beta -0.0085 at 4
+  deg, +0.0013 at 8). Tables without RANS trim 2-3 deg too high (Cm uncorrected). The
   rans_fsi table needs an FSI point below its trim (0 deg): with 4-12 deg only it extrapolated to 29 m.
   **URANS performance:** prune old processor time dirs between chunks (done in urans_flight.py; 400 dirs made a chunk
   110 s instead of 27 s) and never run URANS together with study RANS (36 ranks on 28 threads: 3-10x slower).
