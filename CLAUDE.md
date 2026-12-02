@@ -289,6 +289,12 @@ check `data/logs/train_loop_3.log` and the Train page.
   14.8 m vs arrow 8.66 / 9.9 m (+69 % score, +50 % mean). The arrow has Cn_beta -0.0063 at its trim (would fail the
   acceptance). Results in docs/LATERAL_STABILITY.md. Not yet in STUDY_RESULTS.md / PDF / final video (main branch
   still presents run 7).
+  **URANS flight of 730 (2026-12-02, `data/urans_flight/730_v1_throw0`):** flies straight (bank < 0.3 deg, 0.10 m
+  sideways), lands at 11.75 m in 2.71 s vs 16.4 m on its study RANS table. The gap is the VLM-load elastic shape:
+  static FSI points (`data/urans_dev/static_fsi/730_v1_a{0,4,8,12}_V5`) move the trim 8.7 -> 6.2 deg (margin 6.7 ->
+  13 %), and that table flies 12.7 m in 2.75 s. Arrow on the same throw: 9.5 -> 7.7 m, so the ratio holds (~1.65).
+  Short throws are phugoid-limited (lower trim alpha = faster dive into the ground). `tower_compare.py` / `tower_video.py`
+  take `--height 1.8 --urans DIR --archive DIR` for any throw; video in archive/12_champion730_urans.
 * **Boundary-layer mesh / transition model (2026-12-01):** snappyHexMesh adds **0 prism layers** on a zero-thickness
   baffle (medial-axis check) - use `refineWallLayer` passes instead (`CFDSettings.layers`, serial meshing; a few snapped
   polyhedral cells cannot be cut and stay coarse). `kOmegaSSTLM` needs fields ReThetat / gammaInt; v14's SST has no

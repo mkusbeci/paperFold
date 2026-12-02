@@ -1,6 +1,6 @@
 """Review video of the 10 m tower throw: one design, one release, every modelling approach.
 
-    uv run python scripts/tower_video.py [--design 463] [--height 10] [--speed 1.0]
+    uv run python scripts/tower_video.py [--design 463] [--height 10] [--speed 1.0] [--urans DIR --archive DIR --name TEXT]
 
 Needs data/tower/<design>_h<height>/tower.json (scripts/tower_compare.py) and, for the close-up, the URANS flight
 (data/urans_flight/<design>_v1_throw0_h<height>). Top: wide 3D scene with the tower, every approach's trajectory and a
@@ -101,11 +101,15 @@ def main():
     ap.add_argument("--speed", type=float, default=1.0, help="flight seconds per video second")
     ap.add_argument("--stills", action="store_true")
     ap.add_argument("--frames", default="", help="test: comma-separated frame indices to render as stills only")
+    ap.add_argument("--urans", default="", help="URANS flight folder (default data/urans_flight/<design>_v1_throw0_h<height>)")
+    ap.add_argument("--archive", default=str(OUT), help="output folder of the video")
+    ap.add_argument("--name", default="arrow", help="what the design is, for the title")
     a = ap.parse_args()
+    out = Path(a.archive)
     td = ROOT / "data" / "tower" / f"{a.design}_h{a.height:g}"
     res = json.loads((td / "tower.json").read_text())
     keys = [k for k in ORDER if k in res]
-    ud = ROOT / "data" / "urans_flight" / f"{a.design}_v1_throw0_h{a.height:g}"
+    ud = Path(a.urans) if a.urans else ROOT / "data" / "urans_flight" / f"{a.design}_v1_throw0_h{a.height:g}"
     meta = json.loads((ud / "steady" / "case.json").read_text())
     cg = np.array(meta["case"]["ref"]["cg"])
     fl = json.loads((ud / "flight.json").read_text())
@@ -117,11 +121,11 @@ def main():
     model = base[0].merge(base[1:]) if len(base) > 1 else base[0]
     tend = max(res[k]["t"][-1] for k in keys)
     n_frames = int(np.ceil(tend / a.speed * FPS)) + 1
-    OUT.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     name = f"tower_{a.design}_h{a.height:g}"
     enc = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
                             "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "medium", "-crf", "20",
-                            "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(OUT / f"{name}.mp4")],
+                            "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out / f"{name}.mp4")],
                            stdin=subprocess.PIPE)
     wide = pv.Plotter(off_screen=True, window_size=(W, 470))
     wide.set_background("#0b1016", top="#22303f")
@@ -186,7 +190,7 @@ def main():
         canvas[610:1040, 0:520] = imgc
         canvas[610:1040, 520:1920] = ch[:, :1400]
         im = Image.fromarray(canvas)
-        ov.draw_text(im, f"Tower throw from {a.height:g} m: design {a.design} (arrow), one release, "
+        ov.draw_text(im, f"{'Tower throw' if a.height > 3 else 'Hand throw'} from {a.height:g} m: design {a.design} ({a.name}), one release, "
                          f"{len(keys)} modelling approaches", (40, 18, W - 40, 70), 36, ov.FG, bold=True, max_lines=1)
         ov.draw_text(im, f"{fl['throw']['speed']:g} m/s, pitch {fl['throw']['pitch']:g}° · quasi-steady 6-DOF on "
                          "VLM / surrogate / calibrated / RANS-anchored tables vs coupled URANS + aeroelastics + 6-DOF "
@@ -205,7 +209,7 @@ def main():
         enc.stdin.write(np.ascontiguousarray(frame).tobytes())
     enc.stdin.close()
     enc.wait()
-    print("wrote", OUT / f"{name}.mp4")
+    print("wrote", out / f"{name}.mp4")
 
 
 if __name__ == "__main__":

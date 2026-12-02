@@ -96,6 +96,7 @@ def main():
     ap.add_argument("--height", type=float, default=10.0)
     ap.add_argument("--throw", type=int, default=0)
     ap.add_argument("--urans", default="")
+    ap.add_argument("--archive", default=str(OUT), help="folder for the comparison figure")
     a = ap.parse_args()
     from paperfold import study
     from paperfold.flight.sim import FlightSim, Launch, SimOptions
@@ -168,10 +169,11 @@ def plot(res, a, od):
     ax[0, 0].legend(fontsize=9)
     fig.suptitle(f"Tower throw of design {a.design}: one design, one release, {sum(k in res for k in LABEL)} modelling approaches", fontsize=13)
     fig.tight_layout()
-    OUT.mkdir(parents=True, exist_ok=True)
-    fig.savefig(OUT / f"tower_{a.design}_h{a.height:g}.png", dpi=125)
+    arch = Path(a.archive)
+    arch.mkdir(parents=True, exist_ok=True)
+    fig.savefig(arch / f"tower_{a.design}_h{a.height:g}.png", dpi=125)
     fig.savefig(od / f"tower_{a.design}_h{a.height:g}.png", dpi=110)
-    print("plot", OUT / f"tower_{a.design}_h{a.height:g}.png")
+    print("plot", arch / f"tower_{a.design}_h{a.height:g}.png")
 
 
 if __name__ == "__main__":

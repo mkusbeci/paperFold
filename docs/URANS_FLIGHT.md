@@ -224,6 +224,58 @@ After 400 chunks a step took 110 s of wall time for 22 s of CPU. `urans_flight.p
 older than the previous chunk (checkpoints every 0.1 s are kept in `ckpt/`), which brought a chunk to 27 s. Do not
 run a URANS flight while the study runs RANS: 36 MPI ranks on 28 hardware threads slowed both by 3–10×.
 
+## Fourth flight: run 8's champion 730, standard throw
+
+Run 8 (docs/LATERAL_STABILITY.md) selected lock design 730 because RANS says it is weathercock-stable
+(Cn_β +0.0097 at its trim) and all its lateral modes are damped. Champion 591 failed exactly this test: it turned
+left and landed at 7.6 m. 730 was flown with the same set-up as 591 (`scripts/urans_flight.py --design 730`,
+structural model v1, 6.5 m/s, pitch 3°, 1.8 m, `data/urans_flight/730_v1_throw0`). The CFD-identified added mass
+is close to 591's: m_ww 1.33 g, I_qq 3.2e-6 kg m².
+
+**Result: 730 flies straight.** It landed 11.75 m from the launch point after 2.71 s, 0.10 m to the side.
+- Bank stayed below 0.3°, heading below 0.9° and sideslip below 0.07° for the whole flight.
+- At t = 1 s, 591 was banked 42° and had turned 39° left; 730 had banked 0.1° and turned 0.4°.
+- Longitudinally it flew the expected phugoid: a climb to 2.47 m at t ≈ 1.05 s, a dive to pitch −21°, and a
+  pull-out that met the ground at 5.8 m/s and α 5.7°.
+
+**Why it is shorter than the study's 16.4 m.** Same throw, every approach
+(`scripts/tower_compare.py --design 730 --height 1.8 --urans data/urans_flight/730_v1_throw0`):
+
+| approach | distance | flight time | trim α | static margin |
+|---|---|---|---|---|
+| VLM + aeroelastic | 12.6 m | 3.67 s | 12.0° | |
+| GP surrogate | 13.1 m | 3.60 s | 10.4° | |
+| study fast model | 12.9 m | 3.83 s | 12.0° | |
+| RANS-anchored (study data) | 16.4 m | 4.07 s | 8.7° | 6.7 % |
+| RANS-anchored, CFD-consistent elastic shapes | **12.7 m** | **2.75 s** | 6.2° | 13 % |
+| **URANS coupled** | **11.75 m** | **2.71 s** | (flies α 5.4–10.5°) | |
+
+- The study's RANS cases deform the paper with the VLM loads, which over-deflect it (STRUCTURE_REVIEW.md §8).
+  The static RANS ↔ structure iterations for 730 (`scripts/rans_static_fsi.py`, α 0/4/8/12°) lower Cm by
+  0.005–0.024 and raise CL by 15 %: the trim moves from 8.7° to 6.2° and the margin doubles.
+- The CFD-consistent table reproduces the URANS: same α history (within ~1° except at the phugoid peak), same
+  speeds and 2.75 s vs 2.71 s flight time, distance +8 %.
+- Trimmed at a lower α, the plane glides faster (4.8 vs 4.3 m/s) with a slightly better L/D (5.75 vs 5.37), but
+  from a 1.8 m release the phugoid dive reaches the ground before the pull-out ends. The distance of a short throw
+  is set by the phugoid, not by the glide ratio.
+- The lateral modes on the CFD-consistent table are all damped (Dutch roll −1.5 1/s at 1.5 Hz, spiral −0.6 1/s),
+  consistent with the URANS.
+
+**Champion vs arrow on the same footing (standard throw, quasi-steady):**
+
+| table | champion 730 | arrow 463 | ratio |
+|---|---|---|---|
+| RANS-anchored (study data) | 16.4 m | 9.5 m | 1.72 |
+| CFD-consistent elastic shapes | 12.7 m | 7.7 m | 1.65 |
+
+Both designs lose about 20–25 % with CFD-consistent shapes, so the ranking holds; the absolute distances of the
+study are optimistic, by about 25 % from the elastic shapes plus 15–20 % from the wall functions
+(docs/BL_TRANSITION.md). The arrow has no URANS flight on this throw; its tower-throw URANS (32.8 m) followed its
+CFD-consistent table within a few %.
+
+Video: `archive/human_in_the_loop/12_champion730_urans/tower_730_h1.8.mp4`
+(half speed; `scripts/tower_video.py --design 730 --height 1.8 --speed 0.5 --urans data/urans_flight/730_v1_throw0 --archive ...`).
+
 ## Limitations
 
 * The pressure solver ignores the uniform frame-acceleration term (exact for a zero-volume sheet) and the Euler

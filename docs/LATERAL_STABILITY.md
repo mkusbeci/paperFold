@@ -182,5 +182,10 @@ Effect on the run-7 top designs (re-evaluated with the new rules):
   7.6 m in the coupled URANS flight).
 - Run 8's champion is weathercock-stable in RANS, with all lateral modes damped. Its mean distance is 1.4 m
   shorter than 591's quasi-steady 16.2 m; that is the price of the winglets and the lower elevator.
-- Not yet done: a coupled URANS flight of 730 (the decisive check, ~2 h), and FSI shapes in the acceptance
-  (CLAUDE.md). The default structural model is still v1.
+- **Coupled URANS flight of 730 (2 Dec, docs/URANS_FLIGHT.md "Fourth flight"): it flies straight.** Bank < 0.3°,
+  heading < 0.9°, 0.10 m sideways over 11.75 m (591: turned 112° left, 7.6 m). The lateral criteria work.
+- The URANS distance (11.75 m) is 28 % below the study's 16.4 m for this throw. That is the VLM-load elastic shape
+  of the study RANS: on CFD-consistent shapes (static FSI) the quasi-steady flight gives 12.7 m in 2.75 s (URANS
+  2.71 s) and trim 6.2° instead of 8.7°. The arrow loses about the same with those shapes (9.5 → 7.7 m), so the
+  champion / arrow ratio stays ~1.65–1.7.
+- Still open: FSI shapes in the acceptance itself. The default structural model is still v1.
