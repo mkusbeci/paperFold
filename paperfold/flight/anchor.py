@@ -27,6 +27,35 @@ def rans_points(design_id: int, V: float = 5.0) -> dict:
     return pts
 
 
+def fsi_points(design_id: int, V: float = 5.0, structure: str = "v1", min_iterations: int = 4) -> dict:
+    """{alpha: RANS coefficients on the CFD-consistent elastic shape} from the static fluid-structure iterations
+    (``scripts/rans_static_fsi.py``, last iteration of data/urans_dev/static_fsi/<id>_<structure>_a<alpha>_V<V>).
+
+    The study's RANS cases deform the paper with the VLM loads, which bend it 2-4x too much (STRUCTURE_REVIEW.md
+    section 8); these points use the shape the RANS pressure itself produces."""
+    import json
+    from pathlib import Path
+    base = Path(__file__).resolve().parents[2] / "data" / "urans_dev" / "static_fsi"
+    pts = {}
+    for f in base.glob(f"{design_id}_{structure}_a*_V{V:g}/fsi.json"):
+        try:
+            h = json.loads(f.read_text())
+            a = float(f.parent.name.split("_a")[1].split("_V")[0])
+        except (ValueError, OSError, IndexError):
+            continue
+        if len(h) >= min_iterations and all(k in h[-1] for k in ("CX", "CZ", "Cm")):   # unfinished runs don't count
+            pts[a] = {k: h[-1][k] for k in ("CX", "CZ", "Cm", "CL", "CD")}
+            pts[a]["fsi_iterations"] = len(h)
+    return dict(sorted(pts.items()))
+
+
+def anchor_points(anchor: dict) -> dict:
+    """The RANS points an anchor dict refers to: ``{"design_id", "shapes": "fsi"}`` -> ``fsi_points`` (CFD-consistent
+    elastic shapes, acceptance stage G), otherwise the study sweep (``rans_points``, VLM-load shapes)."""
+    did = int(anchor["design_id"])
+    return fsi_points(did) if anchor.get("shapes") == "fsi" else rans_points(did)
+
+
 def rans_trim(pts: dict):
     """Stable trim from the RANS points alone: Cm = 0 with dCm/dalpha < 0 and CL > 0 (linear interpolation)."""
     a = np.array(sorted(pts))

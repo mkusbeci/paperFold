@@ -15,8 +15,13 @@ checks the best *distinct* designs of every family against RANS before a champio
 5. lateral (run 8+): every candidate gets a RANS sideslip run at 8 deg (beta 5 deg), the final designs also at 4 and
    12 deg; the anchored tables carry the RANS sideslip derivatives. Accepted additionally needs RANS Cn_beta > 0 at the
    RANS trim (weathercock stable) and no lateral mode of the anchored glide doubling faster than study.LAT_T2_MIN.
+6. ``--fsi`` (stage G, from run 8): the study RANS deforms the paper with the VLM loads, which bend it 2-4x too much
+   (STRUCTURE_REVIEW.md section 8; the coupled URANS flights follow the corrected shapes). The final designs and the
+   arrow get static RANS <-> structure iterations at every sweep angle (scripts/rans_static_fsi.py) and are checked
+   again on those CFD-consistent points with the same criteria. The champion is then the best design accepted on
+   CFD-consistent shapes (``state['champion_fsi']``, ``state['arrow_fsi']``).
 
-    .venv/Scripts/python scripts/rans_acceptance.py --study data/study_run5 [--per-family 6] [--final 4]
+    .venv/Scripts/python scripts/rans_acceptance.py --study data/study_run5 [--per-family 6] [--final 4] [--fsi]
 
 Writes <study>/report/acceptance.json and acceptance.md.
 """
@@ -148,6 +153,29 @@ def ensure_lateral(did, alphas):
     return n
 
 
+def ensure_fsi(ids, alphas=ALPHAS, parallel=2, procs=12, iters=3):
+    """Static RANS <-> structure iterations (scripts/rans_static_fsi.py, structure v1, 5 m/s) for every missing
+    (design, alpha), ``parallel`` at a time (2 x 12 MPI ranks fit the 28 hardware threads; never more)."""
+    import subprocess
+    from concurrent.futures import ThreadPoolExecutor
+    from paperfold.flight.anchor import fsi_points
+    todo = [(d, a) for d in ids for a in alphas if a not in fsi_points(d)]
+    logs = ROOT / "data" / "urans_dev" / "static_fsi" / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+
+    def run(job):
+        d, a = job
+        with open(logs / f"{d}_a{a:g}.log", "w") as fh:
+            rc = subprocess.call([sys.executable, str(ROOT / "scripts" / "rans_static_fsi.py"), "--design", str(d),
+                                  "--structure", "v1", "--alpha", f"{a:g}", "--V", "5", "--iters", str(iters),
+                                  "--procs", str(procs)], stdout=fh, stderr=subprocess.STDOUT, cwd=str(ROOT))
+        log(f"static FSI design {d} alpha {a:g}: rc {rc}")
+        return rc
+    log(f"{len(todo)} static FSI points to run")
+    with ThreadPoolExecutor(parallel) as ex:
+        list(ex.map(run, todo))
+
+
 def accepted(r, lateral=True):
     t = r.get("rans_trim")
     ok = bool(r.get("valid")) and t is not None and t["sm"] >= MIN_MARGIN and 2.0 <= t["alpha"] <= 16.0
@@ -169,6 +197,10 @@ def main():
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--no-lateral", dest="lateral", action="store_false",
                     help="runs 1-7: no sideslip runs, no lateral acceptance criteria")
+    ap.add_argument("--fsi", action="store_true", help="stage G: re-check the final designs and the arrow on "
+                    "CFD-consistent elastic shapes (static FSI)")
+    ap.add_argument("--arrow", type=int, default=None, help="baseline design id for stage G (default: the arrow "
+                    "preset on the slot-free surface, data/rootfix_ids.json)")
     a = ap.parse_args()
     study_dir = Path(a.study)
     os.environ["PAPERFOLD_STUDY_OUT"] = str(study_dir)
@@ -253,6 +285,44 @@ def main():
         state["final"] = res
         state["champion"] = res[0] if res and res[0]["accepted"] else None
         out_json.write_text(json.dumps(state, indent=1))
+
+    # G final designs and arrow on CFD-consistent elastic shapes
+    if a.fsi and "final_fsi" not in state:
+        arrow = a.arrow
+        rf = ROOT / "data" / "rootfix_ids.json"
+        if arrow is None and rf.exists():
+            arrow = int(json.loads(rf.read_text())["4"])
+        ids = [r["id"] for r in state["final"]] + ([arrow] if arrow is not None else [])
+        if a.lateral and arrow is not None:
+            ensure_lateral(arrow, LAT_ALPHAS_FINAL)
+            run_cfd()
+        ensure_fsi(ids)
+        with mp.get_context("spawn").Pool(min(a.workers, len(ids))) as pool:
+            res = pool.starmap(check, [(i, False, True) for i in ids])
+        keep = ("from", "family", "params", "elevator_from", "elevator", "dCm_de", "lofi")
+        fin = []
+        for r in res:
+            f = next((f for f in state["final"] if f["id"] == r["id"]), None)
+            if f is None:
+                r.update(name="arrow", family="classic")
+                r["accepted"] = accepted(r, a.lateral)
+                state["arrow_fsi"] = r
+                continue
+            r.update({k: f[k] for k in keep if k in f})
+            r["accepted"] = accepted(r, a.lateral)
+            r["vlm_shape"] = {k: f.get(k) for k in ("score", "distance", "worst", "gust_mean", "disturbed", "rans_trim",
+                                                    "rans_Cn_beta", "accepted")}
+            fin.append(r)
+        fin.sort(key=lambda r: (not r["accepted"], -score_key(r)))
+        state["final_fsi"] = fin
+        state["champion_fsi"] = fin[0] if fin and fin[0]["accepted"] else None
+        out_json.write_text(json.dumps(state, indent=1, default=float))
+        for r in fin + ([state["arrow_fsi"]] if "arrow_fsi" in state else []):
+            t = r.get("rans_trim")
+            log("FSI %4d %-7s score %.2f mean %.1f m, trim %s, Cn_beta %s, accepted %s" % (
+                r["id"], r.get("family"), score_key(r), r.get("distance", 0),
+                "%.1f/%.0f%%" % (t["alpha"], 100 * t["sm"]) if t else "none",
+                "%+.4f" % r["rans_Cn_beta"] if r.get("rans_Cn_beta") is not None else "-", r["accepted"]))
     write_md(study_dir, state)
 
 
@@ -290,8 +360,31 @@ def write_md(study_dir, state):
             score_key(r), r.get("distance", 0), r.get("worst", 0), r.get("gust_mean", 0), r.get("disturbed") or 0,
             "yes" if r["accepted"] else "no"))
     c = state.get("champion")
-    L += ["", "**Champion:** " + (f"design {c['id']} ({c['family']}), score {score_key(c):.2f}, mean {c['distance']:.1f} m"
-                                  if c else "none accepted")]
+    L += ["", "**Champion (study RANS, VLM-load shapes):** " + (
+        f"design {c['id']} ({c['family']}), score {score_key(c):.2f}, mean {c['distance']:.1f} m" if c else "none accepted")]
+    if "final_fsi" in state:
+        L += ["", "## Stage G: CFD-consistent elastic shapes (static FSI)", "",
+              "The same final designs, anchored on steady RANS of the shape the RANS pressure itself produces "
+              "(static RANS <-> structure iteration at 0-16 deg) instead of the VLM-load shape. Sideslip derivatives "
+              "from the study runs.", "",
+              "| id | family | trim / margin | RANS Cn_β | lateral T2 | score | mean | worst | gusts | disturbed "
+              "| score on VLM-load shapes | accepted |",
+              "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+        rows = state["final_fsi"] + ([state["arrow_fsi"]] if "arrow_fsi" in state else [])
+        for r in rows:
+            t = r.get("rans_trim")
+            la = r.get("lateral") or {}
+            v = r.get("vlm_shape") or {}
+            L.append("| %s | %s | %s | %s | %s | %.2f | %.1f m | %.1f m | %.1f m | %.1f m | %s | %s |" % (
+                r["id"] if r.get("name") != "arrow" else f"{r['id']} (arrow)", r.get("family"),
+                "%.1f° / %.0f %%" % (t["alpha"], 100 * t["sm"]) if t else "none",
+                "%+.4f" % r["rans_Cn_beta"] if r.get("rans_Cn_beta") is not None else "-",
+                ("%.1f s" % la["t2"] if np.isfinite(la["t2"]) else "stable") if la.get("t2") is not None else "-",
+                score_key(r), r.get("distance", 0), r.get("worst", 0), r.get("gust_mean", 0), r.get("disturbed") or 0,
+                "%.2f" % v["score"] if v.get("score") is not None else "-", "yes" if r["accepted"] else "no"))
+        c = state.get("champion_fsi")
+        L += ["", "**Champion (CFD-consistent shapes):** " + (
+            f"design {c['id']} ({c['family']}), score {score_key(c):.2f}, mean {c['distance']:.1f} m" if c else "none accepted")]
     (study_dir / "report" / "acceptance.md").write_text("\n".join(L) + "\n", encoding="utf-8")
 
 

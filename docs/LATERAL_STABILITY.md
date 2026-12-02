@@ -188,4 +188,9 @@ Effect on the run-7 top designs (re-evaluated with the new rules):
   of the study RANS: on CFD-consistent shapes (static FSI) the quasi-steady flight gives 12.7 m in 2.75 s (URANS
   2.71 s) and trim 6.2° instead of 8.7°. The arrow loses about the same with those shapes (9.5 → 7.7 m), so the
   champion / arrow ratio stays ~1.65–1.7.
-- Still open: FSI shapes in the acceptance itself. The default structural model is still v1.
+- **Stage G (2 Dec, `rans_acceptance.py --fsi`):** the finalists and the arrow re-checked on RANS of CFD-consistent
+  elastic shapes (static FSI at 0–16°). All four stay accepted and lie within 3.5 %; the order changes to
+  **727 (14.10)**, 728 (13.87), 729 (13.75), 730 (13.63); the arrow drops to 7.14 (Cn_β −0.0079, still unstable).
+  Champion of the report: 727, +97 % score over the arrow (study RANS: 730, +69 %). The order among the four
+  is within the model uncertainty; the lock family's advantage is not. See docs/STUDY_RESULTS.md.
+- The default structural model is still v1.

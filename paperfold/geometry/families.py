@@ -75,7 +75,16 @@ def family_defaults(family: str) -> dict:
 FAMILY_PRESETS = {
     "nakamura": dict(family="lock", lock_drop=0.0, lock_angle=40.0, lock_gap=0.008, lock_frac=0.28,
                      keel_nose=0.015, keel_tail=0.022, dihedral=4.0, elevator=2.0),
-    # champion of the published study (run 7, design 591): RANS-accepted, 16.2 m mean vs 9.9 m for the arrow.
+    # champion of run 8 (design 727, acceptance stage G: best on CFD-consistent elastic shapes): weathercock-stable
+    # (RANS Cn_beta > 0), +97 % score over the arrow. Design 730 (best on the study RANS data) flew straight in URANS.
+    "champion_run8": dict(family="lock", lock_drop=0.01761289835189148, lock_angle=30.83340054644455,
+                          lock_gap=0.011024670084231945, lock_frac=0.12, keel_nose=0.008748938580149256,
+                          keel_tail=0.01, dihedral=-4.52268497559911, winglet=0.0104619392488733,
+                          winglet_angle=75.39672173055038, elevator=6.969434060887136,
+                          elevator_span=0.03173148655764869, elevator_chord=0.011091392396195813,
+                          landscape=0.04182580289148833),
+    # champion of run 7 (design 591): RANS-accepted, 16.2 m mean vs 9.9 m for the arrow, but directionally unstable
+    # (RANS Cn_beta < 0: it turns away in the coupled URANS flight); kept as 'champion' for the tutorials.
     # Exact parameters of design 591, so the GUI finds its RANS sweep in the database (polars, "fly on RANS data").
     "champion": dict(family="lock", lock_drop=0.020188282329373454, lock_angle=36.73858138223841,
                      lock_gap=0.00966871188370106, lock_frac=0.2792997577918923, keel_nose=0.012723912054156962,

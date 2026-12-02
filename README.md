@@ -14,8 +14,11 @@ uv run python -m paperfold.study --no-cfd --size 0.05 --hours 1 --out data/study
 
 **New here? Start with the [user guide](docs/USER_GUIDE.md) and the [tutorials](docs/tutorials/README.md)**
 (create, analyse, fly, score and optimise designs; write your own fold sequence; RANS CFD). The study report (PDF)
-is attached to the [v1.0 release](https://github.com/mkusbeci/paperFold/releases/tag/v1.0); the champion of the
-study is the preset `champion` (a Nakamura lock, 16.2 m vs 9.9 m for the classic arrow, both on their own RANS data).
+is attached to the [v1.0 release](https://github.com/mkusbeci/paperFold/releases/tag/v1.0) (run 7). Run 8 added
+lateral stability: its champion is the preset `champion_run8` (a Nakamura lock with winglets, weathercock-stable in
+RANS, flying straight in a fully coupled URANS + aeroelastic + 6-DOF flight; see `docs/STUDY_RESULTS.md`). The preset
+`champion` is run 7's design (16.2 m vs 9.9 m for the arrow on their RANS data, but directionally unstable), kept for
+the tutorials.
 
 ## What it does
 

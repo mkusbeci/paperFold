@@ -9,6 +9,9 @@ Lateral (run 8+): if the design has RANS sideslip runs, the table's sideslip der
 (``anchor.anchor_lateral``) and the lateral modes of the anchored glide are reported (``study.lateral_check``); the
 RANS Cn_beta at the RANS trim angle is reported as ``rans_Cn_beta`` (weathercock stability, must be > 0).
 
+``fsi=True`` (``--fsi``): anchor on the static-FSI points instead (``anchor.fsi_points``: RANS on the CFD-consistent
+elastic shape; the sideslip derivatives still come from the study runs on VLM-load shapes).
+
 ``--retrim``: like a thrower bending the elevator, a constant Cm shift puts the anchored trim back at the
 low-fidelity trim angle (RANS slope kept, absolute Cm offset removed - VLM and RANS Cm differ by ~0.01-0.03).
 
@@ -28,10 +31,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 
-from paperfold.flight.anchor import anchor_lateral, anchor_table, rans_lateral, rans_points, rans_trim  # noqa: E402
+from paperfold.flight.anchor import anchor_lateral, anchor_table, fsi_points, rans_lateral, rans_points, rans_trim  # noqa: E402
 
 
-def check(did, retrim=False):
+def check(did, retrim=False, fsi=False):
     import torch
     torch.set_num_threads(1)
     from paperfold import study
@@ -45,9 +48,10 @@ def check(did, retrim=False):
     if "family" not in p:
         p = dict(default_params(), **p, family="classic")
     out = {"id": did, "name": d["name"], "family": p.get("family", "classic")}
-    pts = rans_points(did)
+    pts = fsi_points(did) if fsi else rans_points(did)
+    out["shapes"] = "CFD-consistent (static FSI)" if fsi else "VLM-load"
     if len(pts) < 4:
-        out["why"] = "no RANS sweep"
+        out["why"] = "no RANS sweep" + (" on CFD-consistent shapes" if fsi else "")
         return out
     try:
         plane = PaperPlane(build(p))
@@ -91,12 +95,13 @@ def main():
     ap.add_argument("--out", default=str(ROOT / "data" / "study_run5" / "report" / "rans_anchor.json"))
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--retrim", action="store_true")
+    ap.add_argument("--fsi", action="store_true", help="anchor on the CFD-consistent-shape (static FSI) points")
     a = ap.parse_args()
     from paperfold.surrogate import db
     ids = a.ids or [r["id"] for r in db.q("select design_id id, count(*) n from cfd_runs where status='done' and "
                                           "V=5.0 group by design_id having n>=4 order by design_id")]
     with mp.get_context("spawn").Pool(a.workers) as pool:
-        res = pool.starmap(check, [(i, a.retrim) for i in ids])
+        res = pool.starmap(check, [(i, a.retrim, a.fsi) for i in ids])
     Path(a.out).write_text(json.dumps(res, indent=1))
     for r in res:
         if "why" in r:

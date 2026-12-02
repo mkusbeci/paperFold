@@ -327,14 +327,15 @@ def rans_design(params: dict, V: float = 5.0) -> dict | None:
 
 def run_flight(params: dict, launch: dict, wind: dict, use_surrogate: bool = True, n_modes: int = 6,
                save: bool = True, design_name: str = "", anchor: dict | None = None) -> dict:
-    """``anchor = {"design_id": id, "retrim_alpha": deg | None}`` flies on the design's RANS-anchored table
-    (``flight.anchor``; replaces the surrogate correction)."""
+    """``anchor = {"design_id": id, "retrim_alpha": deg | None, "shapes": None | "fsi"}`` flies on the design's
+    RANS-anchored table (``flight.anchor``; replaces the surrogate correction); ``shapes="fsi"`` anchors on the RANS of
+    the CFD-consistent elastic shapes (static FSI) instead of the study sweep."""
     p = full_params(params)
     if anchor:
         import copy
-        from ..flight.anchor import anchor_table, rans_points
+        from ..flight.anchor import anchor_points, anchor_table
         tab = copy.deepcopy(get_table(p, False))
-        anchor_table(tab, rans_points(int(anchor["design_id"])), retrim_alpha=anchor.get("retrim_alpha"))
+        anchor_table(tab, anchor_points(anchor), retrim_alpha=anchor.get("retrim_alpha"))
     else:
         tab = get_table(p, use_surrogate)
     sim = FlightSim(tab)
@@ -352,7 +353,8 @@ def run_flight(params: dict, launch: dict, wind: dict, use_surrogate: bool = Tru
     stats["trim"] = tab.trim(5.0)
     stats["model"] = tab.meta.get("corrections", ["vlm"])[-1] if tab.meta.get("corrections") else "vlm+aeroelastic"
     if anchor:
-        stats["model"] = f"RANS-anchored (design {int(anchor['design_id'])})"
+        stats["model"] = f"RANS-anchored (design {int(anchor['design_id'])}" + (
+            ", CFD-consistent shapes)" if anchor.get("shapes") == "fsi" else ")")
     if save:
         did = db.add_design(design_name or "flight_design", p, notes="from flight page")
         db.add_flight(did, design_name or "flight_design", L.__dict__, Wd.__dict__,

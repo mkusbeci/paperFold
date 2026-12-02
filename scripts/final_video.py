@@ -150,9 +150,9 @@ def aero_markers(params, V: float = 5.0, anchor: dict | None = None) -> dict | N
         plane = sv.get_plane(p)
         if anchor:
             import copy
-            from paperfold.flight.anchor import anchor_table, rans_points
+            from paperfold.flight.anchor import anchor_points, anchor_table
             tab = copy.deepcopy(sv.get_table(p, False))
-            anchor_table(tab, rans_points(anchor["design_id"]), retrim_alpha=anchor.get("retrim_alpha"))
+            anchor_table(tab, anchor_points(anchor), retrim_alpha=anchor.get("retrim_alpha"))
         else:
             tab = sv.get_table(p, True)
         c = float(tab.c)
@@ -241,6 +241,11 @@ def new_fig():
 
 
 # ----------------------------------------------------------------------------------------------- data
+def rscore(r):
+    """Ranking score of an acceptance record: the study's own score version ('score', v3 from run 8), else v2."""
+    return r.get("score", r.get("score_v2", 0))
+
+
 class StudyData:
     def __init__(self, folder: Path):
         self.folder = folder
@@ -268,10 +273,15 @@ class StudyData:
                                 "trim_alpha_5": (r.get("lofi") or {}).get("trim_alpha_5")}
             self.lofi_anchor = {"design_id": r["id"],
                                 "retrim_alpha": ((r.get("raw_trim") or {}).get("5.0") or {}).get("alpha")}
-        c = (self.acc or {}).get("champion")
+        # stage G (run 8+): the champion is the best design accepted on CFD-consistent elastic shapes, and every
+        # champion / arrow / finalist flight and marker uses those RANS points
+        self.study_champion = (self.acc or {}).get("champion")
+        self.fsi = bool((self.acc or {}).get("champion_fsi"))
+        c = (self.acc or {}).get("champion_fsi") or self.study_champion
         if c:
             self.winner = {"family": c["family"], "params": c["params"], "distance": c["distance"], "worst": c["worst"],
-                           "gust_mean": c["gust_mean"], "score": c["score_v2"], "design_id": c["id"],
+                           "gust_mean": c["gust_mean"], "score": rscore(c), "design_id": c["id"],
+                           "disturbed": c.get("disturbed"), "rans_Cn_beta": c.get("rans_Cn_beta"),
                            "rans_trim": c["rans_trim"], "accepted": True,
                            "elevator_from": c.get("elevator_from"), "elevator": c.get("elevator"), "from": c.get("from")}
 
@@ -280,6 +290,14 @@ class StudyData:
         from rans_acceptance import find_design
         did = find_design(params)
         return {"design_id": did, "retrim_alpha": retrim_alpha} if did is not None else None
+
+    def anc(self, did):
+        """Anchor dict of a finalist / champion / arrow: CFD-consistent shapes when stage G ran and has its points."""
+        if did is None:
+            return None
+        from paperfold.flight.anchor import fsi_points
+        return {"design_id": did, "retrim_alpha": None,
+                "shapes": "fsi" if self.fsi and len(fsi_points(did)) >= 4 else None}
 
     def arrow_ref(self):
         """(params, anchor) of the classic arrow as swept in RANS (design 'arrow'; the preset's elevator was retuned
@@ -290,11 +308,11 @@ class StudyData:
             prm = dict(sv.full_params(db.loads(r["params"])), family="classic")
             did = find_design(prm)
             if did is not None:
-                return prm, {"design_id": did, "retrim_alpha": None}
+                return prm, self.anc(did)
         return P("arrow"), None
 
     def accepted_others(self, n=2):
-        fin = [r for r in (self.acc or {}).get("final", []) if r.get("accepted")]
+        fin = [r for r in (self.acc or {}).get("final_fsi" if self.fsi else "final", []) if r.get("accepted")]
         return [r for r in fin if r["id"] != self.winner.get("design_id")][:n]
 
     def champions(self):
@@ -312,9 +330,17 @@ class StudyData:
         return any("static_margin" in e for e in self.evals[:400])
 
     def score_text(self):
-        t = ("score = 0.45 × mean distance + 0.25 × worst throw + 0.30 × distance in gusts"
-             if self.score_v == "v2" else "score = 0.6 × mean distance + 0.4 × worst throw")
-        return t + ("  ·  only statically stable designs (≥ 3 % margin)" if self.stability else "")
+        t = {"v3": "score = 0.40 × mean distance + 0.20 × worst throw + 0.25 × distance in gusts + 0.15 × disturbed "
+                   "throws",
+             "v2": "score = 0.45 × mean distance + 0.25 × worst throw + 0.30 × distance in gusts"}.get(
+            self.score_v, "score = 0.6 × mean distance + 0.4 × worst throw")
+        return t + ("  ·  only statically stable designs (≥ 3 % margin)" if self.stability else "") + (
+            "  ·  lateral modes may not double faster than 2 s" if self.score_v == "v3" else "")
+
+    @property
+    def lateral(self):
+        """Run 8+: lateral acceptance (RANS sideslip runs) was part of the study."""
+        return self.score_v == "v3"
 
 
 def fold_count(params):
@@ -442,7 +468,7 @@ def layers_view(f: Film, S: StudyData):
     win = S.winner["params"]
     plane = sv.get_plane(win)
     ld = layer_data(plane)
-    anc = {"design_id": S.winner["design_id"]} if S.winner.get("design_id") else None
+    anc = S.anc(S.winner.get("design_id"))
     mk = aero_markers(win, anchor=anc)
     nmax = ld["max_layers"]
     cmap = plt.get_cmap("YlOrBr", nmax)
@@ -1482,13 +1508,13 @@ def ch_accept(f: Film, S: StudyData):
     """7: the low-fidelity winner is flown on its own RANS polar before it is crowned."""
     if not S.acc or not S.acc.get("screen"):
         return
-    from paperfold.flight.anchor import rans_points
+    from paperfold.flight.anchor import anchor_points
     f.chapter(7, "RANS acceptance", "before a champion is crowned, the best designs of every family are flown on "
                                     "their own CFD polars  ·  only designs that stay statically stable in RANS pass")
     stage_map(f, S, compact="F")
     lw = S.lofi_winner
     lw_anchor = S.lofi_anchor or S.anchor(lw["params"], lw.get("trim_alpha_5"))
-    ch_anchor = {"design_id": S.winner["design_id"], "retrim_alpha": None}
+    ch_anchor = S.anc(S.winner["design_id"])
     ar_params, ar_anchor = S.arrow_ref()
     # (a) pitching moment: low fidelity vs RANS
     fig = new_fig()
@@ -1502,7 +1528,7 @@ def ch_accept(f: Film, S: StudyData):
         tab = sv.get_table(sv.full_params(prm), False)
         a1.plot(al, [tab.coeffs(x, 0.0, 5.0)[4] for x in al], "--", color=col, lw=2.5)
         if anc:
-            pts = rans_points(anc["design_id"])
+            pts = anchor_points(anc)
             xs = sorted(pts)
             a1.plot(xs, [pts[x]["Cm"] for x in xs], "o-", color=col, lw=3.5, ms=11, label=name)
     a1.axhline(0, color="#8b9bab", lw=1)
@@ -1511,7 +1537,7 @@ def ch_accept(f: Film, S: StudyData):
     a1.legend(facecolor="#161d25", fontsize=14, loc="lower left")
     for r in S.acc["screen"]:
         if "score_v2" in r:
-            a2.scatter(r["lofi_score"], r["score_v2"], s=140, color=FAM_COL[r["family"]], alpha=0.85,
+            a2.scatter(r["lofi_score"], rscore(r), s=140, color=FAM_COL[r["family"]], alpha=0.85,
                        edgecolor="white", lw=0.8)
     lim = max(max(r["lofi_score"] for r in S.acc["screen"]), 1) * 1.08
     a2.plot([0, lim], [0, lim], ":", color="#8b9bab")
@@ -1540,6 +1566,88 @@ def ch_accept(f: Film, S: StudyData):
                "every curve uses the design's own RANS sweep")
     flight_chart(f, fl, launch, "Flown on their RANS polars", sub)
     final_four(f, S)
+    if S.lateral:
+        lateral_urans(f, S)
+        stage_g(f, S)
+
+
+def _urans_track(d):
+    fj = ROOT / "data" / "urans_flight" / d / "flight.json"
+    if not fj.exists():
+        return None
+    R = json.loads(fj.read_text())["records"]
+    return {q: np.array([0.0] + [r[q] for r in R]) for q in ("t", "x", "y")} | {
+        "roll": np.array([0.0] + [r["roll"] for r in R]), "yaw": np.array([0.0] + [r["yaw"] for r in R])}
+
+
+def lateral_urans(f: Film, S: StudyData):
+    """Run 8: run 7's champion vs run 8's champion in the coupled URANS + aeroelastic + 6-DOF flight (plan view)."""
+    nid = (S.study_champion or S.winner)["id" if S.study_champion else "design_id"]
+    old, new = _urans_track("591_v1_throw0"), _urans_track(f"{nid}_v1_throw0")
+    if old is None or new is None:
+        return
+    nfr = int(5.0 * f.fps)
+    tend = max(old["t"][-1], new["t"][-1])
+    for k in range(0, nfr, 3):
+        t = (k + 1) / nfr * tend
+        fig = new_fig()
+        ax = fig.add_axes([0.07, 0.12, 0.60, TOP - 0.16])
+        a2 = fig.add_axes([0.73, 0.12, 0.24, TOP - 0.16])
+        for tr, col, lab in ((old, "#ff6b6b", "run 7 champion (591): RANS Cn_β < 0"),
+                             (new, "#ffb547", f"run 8 finalist ({nid}): RANS Cn_β > 0")):
+            m = tr["t"] <= t + 1e-9
+            ax.plot(tr["x"][m], tr["y"][m], color=col, lw=5, label=lab)
+            ax.plot(tr["x"][m][-1:], tr["y"][m][-1:], "o", color=col, ms=14)
+            a2.plot(tr["t"][m], np.abs(tr["roll"][m]), color=col, lw=4)
+        ax.set_xlim(-0.5, 13); ax.set_ylim(-5, 2.5)
+        ax.set_aspect("equal")
+        ax.set_xlabel("forward [m]"); ax.set_ylabel("sideways [m]")
+        ax.legend(facecolor="#161d25", fontsize=15, loc="upper right")
+        a2.set_xlim(0, tend); a2.set_ylim(0, 90)
+        a2.set_xlabel("time [s]"); a2.set_ylabel("bank angle [°]")
+        f.caption("7 · The lateral check: fully coupled URANS flight",
+                  "unsteady RANS + elastic paper + 6-DOF, same throw  ·  run 7's champion was never tested sideways and "
+                  "turns away  ·  run 8 adds lateral stability to the rules: its finalists are weathercock-stable "
+                  "and fly straight")
+        img = fig_img(fig)
+        if k == 0:
+            f.fade_to(img, 0.4, overlay=True)
+        else:
+            f.add(img, 3)
+    f.hold(5.0)
+
+
+def stage_g(f: Film, S: StudyData):
+    """Run 8 stage G: finalists and arrow re-checked on CFD-consistent elastic shapes."""
+    acc = S.acc or {}
+    fin, ar = acc.get("final_fsi") or [], acc.get("arrow_fsi")
+    ap_ = S.folder / "report" / "arrow_rans.json"
+    if not fin or ar is None or not ap_.exists():
+        return
+    ar0 = json.loads(ap_.read_text())
+    rows = [(f"{r['id']}\n{FAM_NAME[r['family']]}", (r.get("vlm_shape") or {}).get("score") or 0, rscore(r),
+             FAM_COL[r["family"]]) for r in fin] + [("arrow\n(preset)", rscore(ar0), rscore(ar), "#c8d0d8")]
+    fig = new_fig()
+    ax = fig.add_axes([0.08, 0.17, 0.86, TOP - 0.23])
+    x = np.arange(len(rows))
+    ax.bar(x - 0.2, [r[1] for r in rows], 0.38, color=[r[3] for r in rows], alpha=0.45,
+           label="study RANS (paper bent by the fast model's loads)")
+    ax.bar(x + 0.2, [r[2] for r in rows], 0.38, color=[r[3] for r in rows],
+           label="RANS on CFD-consistent elastic shapes (stage G)")
+    for i, r in enumerate(rows):
+        ax.text(i + 0.2, r[2] + 0.3, f"{r[2]:.1f}", ha="center", va="bottom", fontsize=15, color="#dde6ee")
+    ax.set_xticks(x); ax.set_xticklabels([r[0] for r in rows], fontsize=14)
+    ax.set_ylabel("score [m]")
+    ax.set_ylim(0, max(max(r[1], r[2]) for r in rows) * 1.3)
+    ax.legend(facecolor="#161d25", fontsize=14, loc="upper right")
+    c = acc.get("champion_fsi")
+    gain = f"{100 * (rscore(c) / rscore(ar) - 1):+.0f} %" if c else "–"
+    f.caption("Stage G: the paper bends less than the fast model said",
+              "the study's RANS used shapes deformed by the vortex-lattice loads (2–4× too much)  ·  re-checked on shapes "
+              f"consistent with the CFD pressure: the arrow loses {100 * (1 - rscore(ar) / rscore(ar0)):.0f} %, the locks "
+              f"stay within a few percent of each other  ·  champion ({c['id'] if c else '–'}) vs arrow: {gain}")
+    f.fade_to(fig_img(fig), 0.5, overlay=True)
+    f.hold(8.0)
 
 
 def final_four(f: Film, S: StudyData):
@@ -1584,8 +1692,8 @@ def ch_flight(f: Film, S: StudyData):
     cols = ["#ffb547", "#4fb3ff", "#4cd39b", "#c792ea"]
     if S.acc and S.winner.get("accepted"):
         designs = [("arrow", *S.arrow_ref()[:1], "#ff6b6b", S.arrow_ref()[1]),
-                   ("#1 champion", S.winner["params"], cols[0], {"design_id": S.winner["design_id"]})] + \
-                  [(f"#{k + 2} {FAM_NAME[r['family']]}", r["params"], cols[k + 1], {"design_id": r["id"]})
+                   ("#1 champion", S.winner["params"], cols[0], S.anc(S.winner["design_id"]))] + \
+                  [(f"#{k + 2} {FAM_NAME[r['family']]}", r["params"], cols[k + 1], S.anc(r["id"]))
                    for k, r in enumerate(S.accepted_others(2))]
     else:
         designs = [("arrow", P("arrow"), "#ff6b6b", None)] + \
@@ -1625,6 +1733,11 @@ def ch_results(f: Film, S: StudyData, flights=None):
     if w.get("accepted"):
         rt = w["rans_trim"]
         sub += f"  ·  stable in RANS: {100 * rt['sm']:.0f} % margin, glides at α ≈ {rt['alpha']:.0f}°"
+        if S.lateral and w.get("rans_Cn_beta") is not None:
+            sub += "  ·  weathercock-stable in RANS; run-8 finalists fly straight in coupled URANS flights"
+        cf, af = (S.acc or {}).get("champion_fsi"), (S.acc or {}).get("arrow_fsi")
+        if cf and af:
+            sub += f"  ·  on CFD-consistent elastic shapes: score {100 * (rscore(cf) / rscore(af) - 1):+.0f} % vs the arrow"
     else:
         mk = aero_markers(p)
         if mk is not None and mk["trimmed"]:

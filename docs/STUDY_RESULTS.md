@@ -1,4 +1,65 @@
-# Study results – the ultimate paper airplane (run 7, 2026-11-29/30)
+﻿# Study results – the ultimate paper airplane (run 8, 2026-12-01/02)
+
+Run 8 adds **lateral-directional stability**: run 7's champion (design 591) turned left and landed at 7.6 m in a fully
+coupled URANS + aeroelastic + 6-DOF flight, against 17.8 m straight on its quasi-steady RANS table. It is
+weathercock-unstable (RANS Cn_β < 0), and the search never tested it because every throw and table is symmetric.
+New in run 8 (docs/LATERAL_STABILITY.md): a RANS-calibrated dihedral term, linearised lateral modes in the validity
+rule (no mode may double in < 2 s), two disturbed throws in the score (**v3** = 0.40 mean + 0.20 worst + 0.25 gusts +
+0.15 disturbed), a RANS sideslip run per candidate and **RANS Cn_β > 0** in the acceptance, and **stage G**: the
+finalists and the arrow re-checked on RANS of CFD-consistent elastic shapes (static FSI).
+Study `data/study_run8`, acceptance `data/study_run8/report/acceptance.md`, PDF `<promo>/final/paperFold_study_report.pdf`.
+
+## Search and study-RANS acceptance (stage F)
+
+5,250 evaluations, 1,332 valid (classic 35 %, lock 26 %, wide 0 %); calibration c7926e43 (Cl_β and CL gates open, Cm
+closed). The fast model ranks classic designs first, but the best classic candidates (600, 717, 718, 719) have RANS
+Cn_β < 0 and are rejected; the calibration cannot correct Cn_β. All four finalists are Nakamura locks with ~9 mm
+winglets, all accepted:
+
+| design | elevator | RANS trim / margin | RANS Cn_β | score v3 | mean | worst | gusts | disturbed |
+|---|---|---|---|---|---|---|---|---|
+| 730 (from 724) | 6.9° → 8.8° | 8.6° / 6 % | +0.0097 | **14.67** | 14.8 m | 10.5 m | 17.3 m | 15.4 m |
+| 727 (from 721) | 6.0° → 7.0° | 9.1° / 4 % | +0.0099 | 14.60 | 15.3 m | 10.7 m | 15.8 m | 16.0 m |
+| 728 (from 723) | 4.6° → 5.2° | 9.0° / 6 % | +0.0118 | 14.24 | 14.9 m | 10.5 m | 15.2 m | 15.7 m |
+| 729 (from 722) | 6.0° → 7.2° | 9.1° / 4 % | +0.0211 | 13.45 | 13.8 m | 10.5 m | 15.2 m | 13.8 m |
+| arrow (463) | 5° | 4.9° / 14 % | −0.0063 | 8.66 | 9.9 m | 5.9 m | 8.8 m | 8.9 m |
+
+**Coupled URANS check of 730** (`data/urans_flight/730_v1_throw0`, standard throw): it flies straight (bank < 0.3°,
+10 cm sideways) and lands at 11.75 m, but its study RANS table predicts 16.4 m. Cause: every study RANS case deforms
+the paper with the VLM loads, which bend it 2–4× too much (docs/STRUCTURE_REVIEW.md §8). A table built from RANS
+of the CFD-consistent shape flies 12.7 m in 2.75 s (URANS 2.71 s).
+
+## Stage G: CFD-consistent elastic shapes (`rans_acceptance.py --fsi`)
+
+Static RANS ↔ structure iterations at 0, 4, 8, 12, 16° for the four finalists and the arrow
+(`data/urans_dev/static_fsi`, `anchor.fsi_points`), same criteria:
+
+| design | trim / margin | RANS Cn_β | score v3 | mean | worst | gusts | disturbed | study-RANS score |
+|---|---|---|---|---|---|---|---|---|
+| **727** | 5.4° / 11 % | +0.0107 | **14.10** | 15.0 m | 9.9 m | 16.9 m | 12.7 m | 14.60 |
+| 728 | 5.9° / 10 % | +0.0118 | 13.87 | 14.7 m | 9.7 m | 16.6 m | 12.5 m | 14.24 |
+| 729 | 5.5° / 12 % | +0.0215 | 13.75 | 14.6 m | 9.5 m | 16.6 m | 12.4 m | 13.45 |
+| 730 | 6.2° / 13 % | +0.0088 | 13.63 | 14.3 m | 10.0 m | 16.1 m | 12.4 m | 14.67 |
+| arrow (463) | 4.3° / 19 % | −0.0079 | 7.14 | 8.2 m | 5.1 m | 7.2 m | 7.1 m | 8.66 |
+
+- Every finalist trims 2.4–3.7° lower and doubles its static margin; scores change by −7 % to +2 %, the arrow's by −18 %.
+- **Champion: design 727** (Nakamura lock, winglets, elevator 7.0°), score 14.10 vs 7.14 for the arrow (**+97 %**;
+  on study RANS 730 vs arrow was +69 %). The four finalists lie within 3.5 % of each other, which is below the
+  remaining model uncertainty, so their order is not significant; the gap to the arrow is. 727 and 730 pass the
+  geometry checks (no open creases, no paper through paper, no fold-engine warnings).
+- Absolute distances of the study are optimistic: ~25 % from the elastic shapes (now corrected in stage G) plus
+  15–20 % from the wall-function mesh (docs/BL_TRANSITION.md). Quote ratios, not metres.
+
+**Tower throw of 727** (10 m, coupled URANS, `data/urans_flight/727_v1_throw0_h10`): in progress.
+
+## Lessons
+- A symmetric test set cannot find an asymmetric failure: lateral stability has to be a rule, not an outcome.
+- A high-fidelity model inherits its inputs: the RANS took its elastic shape from the VLM and inherited its bending
+  error. A fully coupled flight exposed it.
+- Rankings inside the model uncertainty are not results: the four locks are equivalent; the lock family's advantage
+  over the arrow is the result.
+
+# Run 7 (2026-11-29/30, superseded: its champion is directionally unstable)
 
 Re-run after the **centre-line slot** fix (author's video review: the panel mesh, which is also the CFD surface,
 left a wedge-shaped gap at the wing root; run 6's champion was stable only because of it – see CLAUDE.md).

@@ -555,10 +555,10 @@ def design_set(S):
         lw = S.lofi_winner
         ap_, aa_ = S.arrow_ref()
         out = [("arrow (classic)", ap_, "#d62728", aa_),
-               ("#1 champion", S.winner["params"], cols[0], {"design_id": S.winner["design_id"]}),
+               ("#1 champion", S.winner["params"], cols[0], S.anc(S.winner["design_id"])),
                ("low-fi winner", lw["params"], cols[2],
                 S.lofi_anchor or S.anchor(lw["params"], lw.get("trim_alpha_5")))]
-        out += [(f"accepted {FAM_NAME[r['family']]}", r["params"], cols[1 if k == 0 else 3], {"design_id": r["id"]})
+        out += [(f"accepted {FAM_NAME[r['family']]}", r["params"], cols[1 if k == 0 else 3], S.anc(r["id"]))
                 for k, r in enumerate(S.accepted_others(2))]
         return out
     return [("arrow (classic)", fv.P("arrow"), "#d62728", None)] + \
@@ -570,20 +570,20 @@ def fig_accept(S, out):
     """RANS acceptance: Cm low fidelity vs RANS (left), low-fi score vs score on the RANS polar (right)."""
     if not S.acc or not S.acc.get("screen"):
         return None
-    from paperfold.flight.anchor import rans_points
+    from paperfold.flight.anchor import anchor_points
     fig, (a1, a2) = plt.subplots(1, 2, figsize=(12, 4.6))
     lw = S.lofi_winner
     rows = [("low-fi winner (" + FAM_NAME[lw["family"]] + ")", lw["params"], S.lofi_anchor or S.anchor(lw["params"]),
              "#2ca02c"),
             ("champion (" + FAM_NAME[S.winner["family"]] + ")", S.winner["params"],
-             {"design_id": S.winner.get("design_id")} if S.winner.get("design_id") else None, "#ff7f0e"),
+             S.anc(S.winner.get("design_id")), "#ff7f0e"),
             ("classic arrow", *S.arrow_ref(), "#d62728")]
     al = np.linspace(0, 16, 33)
     for name, prm, anc, col in rows:
         tab = sv.get_table(sv.full_params(prm), False)
         a1.plot(al, [tab.coeffs(x, 0.0, 5.0)[4] for x in al], "--", color=col, lw=1.6)
         if anc and anc.get("design_id"):
-            pts = rans_points(anc["design_id"])
+            pts = anchor_points(anc)
             xs = sorted(pts)
             a1.plot(xs, [pts[x]["Cm"] for x in xs], "o-", color=col, lw=2.2, ms=6, label=name)
     a1.axhline(0, color="#888", lw=0.8)
@@ -592,10 +592,10 @@ def fig_accept(S, out):
     fam_col = {"classic": "#1f77b4", "lock": "#d62728", "wide": "#2ca02c"}
     for r in S.acc["screen"]:
         if "score_v2" in r:
-            a2.scatter(r["lofi_score"], r["score_v2"], s=45, color=fam_col[r["family"]], alpha=0.85, edgecolor="k", lw=0.4)
+            a2.scatter(r["lofi_score"], fv.rscore(r), s=45, color=fam_col[r["family"]], alpha=0.85, edgecolor="k", lw=0.4)
     for r in S.acc.get("final", []):
         if "score_v2" in r:
-            a2.scatter(r["lofi"].get("score") or 0, r["score_v2"], s=110, marker="*", color=fam_col[r["family"]],
+            a2.scatter(r["lofi"].get("score") or 0, fv.rscore(r), s=110, marker="*", color=fam_col[r["family"]],
                        edgecolor="k", lw=0.6)
     lim = max(max(r["lofi_score"] for r in S.acc["screen"]), 1) * 1.08
     a2.plot([0, lim], [0, lim], ":", color="#888")
@@ -670,6 +670,40 @@ def fig_gusts(S, out):
 
 
 # =============================================================================================== document
+def run8_extras(S):
+    """Lateral acceptance, coupled URANS flights and stage G (CFD-consistent elastic shapes), when present.
+    ``cid0`` = champion of the study-RANS acceptance (flown on the standard throw with URANS), ``cid`` = the report's
+    champion (stage G winner when stage G ran, flown from the 10 m tower with URANS)."""
+    acc = S.acc or {}
+    x = {"lateral": S.lateral, "fsi": acc.get("final_fsi") or [], "champ_fsi": acc.get("champion_fsi"),
+         "arrow_fsi": acc.get("arrow_fsi"), "study_champ": acc.get("champion")}
+    uf = ROOT / "data" / "urans_flight"
+    cid = S.winner.get("design_id")
+    cid0 = (acc.get("champion") or {}).get("id", cid)
+    x["cid"], x["cid0"] = cid, cid0
+
+    def flight(d):
+        f = uf / d / "flight.json"
+        if not f.exists():
+            return None
+        R = json.loads(f.read_text())["records"]
+        e = R[-1]
+        return {"distance": float(np.hypot(e["x"], e["y"])), "t": e["t"], "y": e["y"], "yaw": e["yaw"],
+                "max_bank": max(abs(r["roll"]) for r in R), "max_yaw": max(abs(r["yaw"]) for r in R),
+                "landed": e["h"] <= 0}
+    x["urans_champ"] = flight(f"{cid0}_v1_throw0") if cid0 is not None else None
+    x["urans_tower"] = flight(f"{cid}_v1_throw0_h10") if cid is not None else None
+    x["urans_591"] = flight("591_v1_throw0")
+    rf = uf / "591_v1_throw0" / "reference.json"
+    x["ref_591"] = json.loads(rf.read_text())["anchored"]["distance"] if rf.exists() else None
+    for k, d in (("tower_champ", f"{cid0}_h1.8"), ("tower_arrow", "463_h1.8"), ("tower10", f"{cid}_h10")):
+        f = ROOT / "data" / "tower" / d / "tower.json"
+        x[k] = {a: v["stats"]["distance"] for a, v in json.loads(f.read_text()).items()} if f.exists() else {}
+    x["tower_png"] = ROOT / "data" / "tower" / f"{cid0}_h1.8" / f"tower_{cid0}_h1.8.png"
+    x["tower10_png"] = ROOT / "data" / "tower" / f"{cid}_h10" / f"tower_{cid}_h10.png"
+    return x
+
+
 def build_pdf(S, figs, data, out_pdf):
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_CENTER
@@ -797,6 +831,10 @@ def build_pdf(S, figs, data, out_pdf):
     rip = ROOT / "data" / "rootfix_ids.json"
     rfi = json.loads(rip.read_text()) if rip.exists() else {}
     cal_g = bool(((D.get("calib") or {}).get("cv") or {}).get("gate_Cm", True))
+    X = run8_extras(S)
+    lat = X["lateral"]
+    cz8, az8 = X["champ_fsi"], X["arrow_fsi"]
+    uc, u591 = X["urans_champ"], X["urans_591"]
 
     # ---------------------------------------------------------------- title page
     story += [Spacer(1, 2.2 * cm), Paragraph("The search for the ultimate paper airplane", TITLE), Spacer(1, 0.4 * cm),
@@ -810,8 +848,17 @@ def build_pdf(S, figs, data, out_pdf):
            ["standard throw (6.5 m/s, 1.8 m)", f"{champ_d:.1f} m" + (f" vs {arrow_d:.1f} m for the classic arrow" if arrow_d else "")
             if champ_d else f"{w['distance']:.1f} m (mean of three throws)"],
            ["in gusts (σ = 0.4 m/s)", f"{w.get('gust_mean', float('nan')):.1f} m (mean of three gust fields)"],
-           ["static margin / trim" + (" (RANS)" if accepted else ""),
+           ["static margin / trim" + ((" (RANS, CFD-consistent shapes)" if S.fsi else " (RANS)") if accepted else ""),
             f"{100 * mk['sm']:.1f} % / α = {mk['alpha']:.1f}° at 5 m/s" if mk and mk.get("trimmed") else "-"]]
+    ut = X["urans_tower"]
+    if lat and w.get("rans_Cn_beta") is not None:
+        key.append(["lateral stability (RANS)", f"C<sub>nβ</sub> = {w['rans_Cn_beta']:+.4f} (weathercock-stable)"
+                    + (f"; flies straight in a coupled URANS flight from a 10 m tower ({ut['distance']:.1f} m)"
+                       if ut and ut["landed"] else "")])
+    if cz8 and az8:
+        key.append(["on CFD-consistent elastic shapes (Section 6.5)",
+                    f"score {fv.rscore(cz8):.2f} vs {fv.rscore(az8):.2f} for the arrow "
+                    f"({100 * (fv.rscore(cz8) / fv.rscore(az8) - 1):+.0f} %)"])
     t = Table([[Paragraph(a, P_), Paragraph(f"<b>{b}</b>", P_)] for a, b in key], colWidths=[7.5 * cm, 8.5 * cm])
     t.setStyle(TableStyle([("LINEBELOW", (0, 0), (-1, -1), 0.3, colors.HexColor("#c8d0d8")),
                            ("SPAN", (0, 0), (1, 0)), ("ALIGN", (0, 0), (-1, 0), "CENTER")]))
@@ -868,7 +915,9 @@ def build_pdf(S, figs, data, out_pdf):
                  "centre of lift — led to the RANS calibration of the fast model that the whole final search runs on.")
     if n_slot:
         ch6 = rfc.get(str(rfi.get("458", "")), {})
-        para("<b>This is the second version of this report.</b> In the final video of the previous run the author noticed "
+        para(("<b>Earlier versions of this report.</b> In the final video of run 6 the author noticed " if lat else
+              "<b>This is the second version of this report.</b> In the final video of the previous run the author noticed ")
+             + 
              "a thin slot along the centre line of the airplane, in the vortex-lattice view and in the CFD view. The panel "
              "mesher had left a wedge-shaped gap at the wing root (7–9 % of the wing area of the lock and wide finalists), "
              "and because the CFD surface is exported from the same mesh, RANS saw the same gap: the two models agreed "
@@ -877,7 +926,44 @@ def build_pdf(S, figs, data, out_pdf):
              + (f"; with the root closed it has no stable trim and flies {ch6['distance']:.1f} m on its RANS polar"
                 if ch6.get("distance") else "")
              + f". The mesher was fixed, {n_slot} RANS runs were set aside, and the calibration, the search and the "
-               "acceptance were re-run (run 7, Section 4.2). Every number in this report is from that re-run.")
+               "acceptance were re-run (run 7, Section 4.2)."
+             + ("" if lat else " Every number in this report is from that re-run."))
+    sc = X["study_champ"]
+    if lat:
+        para("<b>This is the third version of this report (run 8).</b> Run 7's champion was then flown in a coupled "
+             "simulation, unsteady RANS with the elastic paper and the six-degree-of-freedom motion solved together "
+             "(Section 6.4)"
+             + (f". It turned left through {u591['max_yaw']:.0f}° and landed {u591['distance']:.1f} m away, against "
+                f"{X['ref_591']:.1f} m straight ahead on its quasi-steady RANS table" if u591 and X["ref_591"] else "")
+             + ": it is directionally unstable (RANS C<sub>nβ</sub> < 0). The search had never tested lateral "
+               "stability, because its flights and aero tables are symmetric by construction. Run 8 adds a "
+               "RANS-calibrated dihedral term, linearised lateral modes in the validity rules, disturbed throws in the "
+               "score and a RANS sideslip check (C<sub>nβ</sub> > 0) in the acceptance"
+             + (f". The design the acceptance named on the study's RANS data ({sc['id']}) flies straight in the same "
+                f"coupled flight (bank below {max(uc['max_bank'], 0.5):.1f}°, {100 * abs(uc['y']):.0f} cm sideways after "
+                f"{uc['distance']:.1f} m)." if uc and sc else "."))
+    if cz8 and az8 and sc:
+        tc, ta = X["tower_champ"], X["tower_arrow"]
+        sc_fsi = next((r for r in X["fsi"] if r["id"] == sc["id"]), None)
+        spread = 100 * (1 - min(fv.rscore(r) for r in X["fsi"]) / max(fv.rscore(r) for r in X["fsi"]))
+        para("The coupled flights also exposed a bias of the study's RANS data: every case deforms the paper with the "
+             "loads of the fast vortex-lattice model, which bend it two to four times more than the RANS pressure does. "
+             f"Design {sc['id']} flew {uc['distance']:.1f} m in its coupled flight, against {tc.get('rans', 0):.1f} m on its "
+             f"study RANS table and {tc.get('rans_fsi', 0):.1f} m on a table built from RANS of the shape the CFD loads "
+             "actually produce. Stage G of the acceptance therefore re-checks the finalists and the arrow on such "
+             "CFD-consistent shapes (Section 6.5)." if uc and tc.get("rans_fsi") else "")
+        para(f"On consistent shapes all {len(X['fsi'])} finalists remain accepted and lie within {spread:.0f} % of each "
+             f"other; the ranking changes, and <b>design {cz8['id']}</b>"
+             + (f" (study-RANS rank {1 + [r['id'] for r in acc['final']].index(cz8['id'])})"
+                if cz8["id"] in [r["id"] for r in acc.get("final", [])] else "")
+             + f" is the champion of this report: score <b>{fv.rscore(cz8):.2f}</b> against {fv.rscore(az8):.2f} for the "
+               f"arrow (<b>{100 * (fv.rscore(cz8) / fv.rscore(az8) - 1):+.0f} %</b>), trimmed at "
+               f"α = {cz8['rans_trim']['alpha']:.1f}° with a {100 * cz8['rans_trim']['sm']:.0f} % margin"
+             + (f"; design {sc['id']} scores {fv.rscore(sc_fsi):.2f}" if sc_fsi and sc_fsi['id'] != cz8['id'] else "")
+             + (f". Flown from a 10 m tower in the coupled URANS simulation, it glides straight for "
+                f"{ut['distance']:.1f} m (bank below {max(ut['max_bank'], 0.5):.1f}°)" if ut and ut["landed"] else "")
+             + ". The advantage of the lock family over the arrow is robust; the study's absolute distances are "
+               "optimistic by roughly a quarter, plus 15–20 % from the wall-function mesh.")
     if n_ff or n_torn:
         para("Earlier runs had exposed two errors in the geometry chain: the RANS surface lacked the elevator deflection"
              + (f" ({n_ff} runs set aside, Section 4.1)" if n_ff else "")
@@ -906,10 +992,15 @@ def build_pdf(S, figs, data, out_pdf):
              "A design is invalid if its fold sequence breaks a rule (e.g. a region fold that would tear the paper, an "
              "empty fold), if the folded state cannot be reached kinematically, if the wing diverges aeroelastically "
              "below 12 m/s, if it has no statically stable trim with ≥ 3 % static margin at 5 and 6.5 m/s, or if any flight "
-             "tumbles, diverges numerically, drifts more than 5 m sideways or gains mechanical energy."])
+             "tumbles, diverges numerically, drifts more than 5 m sideways or gains mechanical energy."]
+            + (["Run 8 adds a lateral rule: no lateral-directional mode of the trimmed glide (roll, spiral, Dutch roll) "
+                "may double its amplitude in less than 2 s, and the RANS acceptance requires a positive RANS yaw "
+                "stiffness C<sub>nβ</sub> at the trim (weathercock stability)."] if lat else []))
     para("2.2 Objective", H2)
     para("Three standard throws from a launch height of 1.8 m (6.5 m/s at 3° pitch, 5 m/s at 0°, 8 m/s at 6°) and three "
-         "gust realisations of the 6.5 m/s throw (von Kármán-like turbulence, σ = 0.4 m/s, length scale 3 m):")
+         "gust realisations of the 6.5 m/s throw (von Kármán-like turbulence, σ = 0.4 m/s, length scale 3 m)"
+         + (", plus two disturbed throws (10° bank; 5° sideslip with 20°/s yaw rate), scored by forward distance:"
+            if lat else ":"))
     para(f"<b>{escape(S.score_text())}</b>")
     para("The worst-throw term rewards forgiving designs, the gust term robustness; together they reward far <i>and</i> "
          "forgiving flight rather than a single optimal throw.")
@@ -1251,22 +1342,27 @@ def build_pdf(S, figs, data, out_pdf):
                                    "Right: low-fidelity score versus the score flown on the design's RANS polar "
                                    "(elevator re-trimmed); stars: final re-trimmed designs with their own RANS sweep.")
         rows = [["design", "family", "low-fi score", "RANS-polar score", "mean", "worst", "gusts", "trim / margin"]]
-        for r in sorted(acc["screen"], key=lambda r: -r.get("score_v2", 0)):
+        for r in sorted(acc["screen"], key=lambda r: -fv.rscore(r)):
             t = (r.get("anchored_trim") or {}).get("5.0")
-            rows.append([r["id"], FAM_NAME[r["family"]], f"{r['lofi_score']:.2f}", f"{r.get('score_v2', 0):.2f}",
+            rows.append([r["id"], FAM_NAME[r["family"]], f"{r['lofi_score']:.2f}", f"{fv.rscore(r):.2f}",
                          f"{r.get('distance', 0):.1f}", f"{r.get('worst', 0):.1f}", f"{r.get('gust_mean', 0):.1f}",
                          f"{t['alpha']:.1f}° / {100 * t['sm']:.1f} %" if t else "none"])
         table(rows, [1.4 * cm, 2.8 * cm, 2 * cm, 2.4 * cm, 1.6 * cm, 1.6 * cm, 1.6 * cm, 3.6 * cm],
               "Screen: candidates flown on their RANS polar with the elevator re-trimmed (distances in m).", size=7.4)
         if acc.get("final"):
-            rows = [["design", "family", "elevator", "RANS trim / margin", "score", "mean", "worst", "gusts", "accepted"]]
+            rows = [["design", "family", "elevator", "RANS trim / margin"] + (["RANS C<sub>nβ</sub>"] if lat else [])
+                    + ["score", "mean", "worst", "gusts"] + (["disturbed"] if lat else []) + ["accepted"]]
             for r in acc["final"]:
                 t = r.get("rans_trim")
                 rows.append([r["id"], FAM_NAME[r["family"]], f"{r['elevator_from']:.1f}° → {r['elevator']:.1f}°",
-                             f"{t['alpha']:.1f}° / {100 * t['sm']:.1f} %" if t else "none", f"{r.get('score_v2', 0):.2f}",
-                             f"{r.get('distance', 0):.1f}", f"{r.get('worst', 0):.1f}", f"{r.get('gust_mean', 0):.1f}",
-                             "yes" if r.get("accepted") else "no"])
-            table(rows, [1.3 * cm, 2.6 * cm, 2.4 * cm, 2.8 * cm, 1.4 * cm, 1.4 * cm, 1.4 * cm, 1.4 * cm, 1.6 * cm],
+                             f"{t['alpha']:.1f}° / {100 * t['sm']:.1f} %" if t else "none"]
+                            + ([f"{r['rans_Cn_beta']:+.4f}" if r.get("rans_Cn_beta") is not None else "–"] if lat else [])
+                            + [f"{fv.rscore(r):.2f}",
+                               f"{r.get('distance', 0):.1f}", f"{r.get('worst', 0):.1f}", f"{r.get('gust_mean', 0):.1f}"]
+                            + ([f"{r.get('disturbed') or 0:.1f}"] if lat else []) + ["yes" if r.get("accepted") else "no"])
+            table(rows, ([1.2 * cm, 1.9 * cm, 2.3 * cm, 2.5 * cm, 1.7 * cm, 1.2 * cm, 1.1 * cm, 1.1 * cm, 1.1 * cm, 1.5 * cm,
+                          1.4 * cm] if lat else
+                         [1.3 * cm, 2.6 * cm, 2.4 * cm, 2.8 * cm, 1.4 * cm, 1.4 * cm, 1.4 * cm, 1.4 * cm, 1.6 * cm]),
                   "Final: re-trimmed, foldable designs with their own RANS sweep, flown on the RANS-anchored table "
                   "without any shift.", size=7.4)
             arp = S.folder / "report" / "arrow_rans.json"
@@ -1274,7 +1370,7 @@ def build_pdf(S, figs, data, out_pdf):
                 ar = json.loads(arp.read_text())
                 t = ar.get("rans_trim") or {}
                 para(f"{sum(1 for r in acc['final'] if r.get('accepted'))} of {len(acc['final'])} finalists pass. For "
-                     f"reference, the classic arrow flown on its own RANS sweep in the same way scores {ar['score_v2']:.2f} "
+                     f"reference, the classic arrow flown on its own RANS sweep in the same way scores {fv.rscore(ar):.2f} "
                      f"(mean {ar['distance']:.1f} m, worst {ar['worst']:.1f} m, gusts {ar['gust_mean']:.1f} m)"
                      + (f", trimmed at α = {t['alpha']:.1f}° with a {100 * t['sm']:.0f} % margin" if t else "") + ".")
             lim = [r for r in acc["final"] if r.get("elevator", 0) >= 14.95]
@@ -1302,6 +1398,81 @@ def build_pdf(S, figs, data, out_pdf):
                    "aspect-ratio-3 wing, the planform on which the fast model is least accurate."
                  if fs.get("wide", {}).get("rising") == fs.get("wide", {}).get("n", -1) else "."))
 
+    if lat:
+        para("6.4 Lateral stability and the coupled URANS flight", H2)
+        para("The final check flies a design with time-accurate CFD instead of aero tables: unsteady RANS on a "
+             "body-fixed mesh (relative wind and rotation imposed on the far field, frame-acceleration source), the paper "
+             "deformed every 10 ms by the CFD surface pressure through the modal structure, and the rigid-body equations "
+             "integrated with the CFD forces. The paper's added mass is about its own mass, so the coupling uses an "
+             "added-mass matrix identified with the CFD itself. A 3-s flight takes 2–3 hours on 12 cores.")
+        if u591 and uc and sc:
+            rows = [["", "run 7 champion (591)", f"run 8, study-RANS champion ({sc['id']})"],
+                    ["RANS C<sub>nβ</sub> at the trim", "−0.009 (unstable)", f"{sc['rans_Cn_beta']:+.4f} (stable)"],
+                    ["coupled URANS, standard throw", f"turned {u591['max_yaw']:.0f}° left, landed at "
+                     f"{u591['distance']:.1f} m", f"straight (bank ≤ {max(uc['max_bank'], 0.5):.1f}°), landed at "
+                     f"{uc['distance']:.2f} m"],
+                    ["quasi-steady, study RANS table", f"{X['ref_591']:.1f} m" if X["ref_591"] else "–",
+                     f"{X['tower_champ'].get('rans', 0):.1f} m"]]
+            table(rows, [5 * cm, 5.6 * cm, 6.4 * cm], "Coupled URANS + aeroelastic + 6-DOF flights "
+                  "(6.5 m/s, 3° pitch, 1.8 m).", size=8)
+        para("The run-7 champion was weathercock-unstable, and its over-predicted dihedral effect had hidden that in the "
+             "fast model; the run-8 acceptance rejects such designs. The fast model still ranked classic designs first in "
+             "run 8, but their RANS sideslip runs gave C<sub>nβ</sub> < 0, and the four finalists are all Nakamura locks "
+             "with real winglets. The coupled flight of the study-RANS champion is straight: the lateral criteria work. "
+             "It is also 28 % shorter than its study RANS table predicts, which led to stage G.")
+        if X["tower_png"].exists():
+            figure(X["tower_png"], f"Design {X['cid0']}, standard throw: quasi-steady flights on every aero table of the "
+                                   "project against the coupled URANS flight (orange). Only the table built on "
+                                   "CFD-consistent elastic shapes (red) reproduces it.", maxh=10 * cm)
+    if X["fsi"]:
+        para("6.5 Stage G: CFD-consistent elastic shapes", H2)
+        para("Every RANS case of the study deforms the paper with the vortex-lattice loads and freezes that shape. The "
+             "lattice loads bend the paper two to four times more than the RANS pressure (its edge-vortex lift is about four "
+             "times too strong on the bending modes), which shifts the RANS trim to higher angles. Stage G repeats the "
+             "acceptance of the finalists and the arrow on steady RANS of the shape the RANS pressure itself produces "
+             "(static fluid-structure iteration, 4–5 RANS runs per angle at 0–16°); the sideslip derivatives are kept.")
+        ar0p = S.folder / "report" / "arrow_rans.json"
+        ar0 = json.loads(ar0p.read_text()) if ar0p.exists() else None
+        rows = [["design", "trim / margin", "C<sub>nβ</sub>", "score", "mean", "worst", "gusts", "disturbed",
+                 "score (study RANS)", "accepted"]]
+        for r in X["fsi"] + ([az8] if az8 else []):
+            t = r.get("rans_trim")
+            v = r.get("vlm_shape") or {}
+            vs = v.get("score") if v else (fv.rscore(ar0) if ar0 else None)
+            rows.append([f"{r['id']}" + (" (arrow)" if r.get("name") == "arrow" else ""),
+                         f"{t['alpha']:.1f}° / {100 * t['sm']:.0f} %" if t else "none",
+                         f"{r['rans_Cn_beta']:+.4f}" if r.get("rans_Cn_beta") is not None else "–", f"{fv.rscore(r):.2f}",
+                         f"{r.get('distance', 0):.1f}", f"{r.get('worst', 0):.1f}", f"{r.get('gust_mean', 0):.1f}",
+                         f"{r.get('disturbed') or 0:.1f}", f"{vs:.2f}" if vs is not None else "–",
+                         "yes" if r.get("accepted") else ("no (C<sub>nβ</sub> < 0)" if r.get("name") == "arrow" else "no")])
+        table(rows, [2.1 * cm, 2.1 * cm, 1.5 * cm, 1.2 * cm, 1.2 * cm, 1.2 * cm, 1.2 * cm, 1.8 * cm, 2.1 * cm, 2.4 * cm],
+              "Stage G: finalists and arrow anchored on CFD-consistent shapes (distances in m).", size=7.4)
+        if cz8 and az8 and ar0 and sc:
+            fin0 = {r["id"]: r for r in acc.get("final", [])}
+            pr = [(fin0[r["id"]], r) for r in X["fsi"] if r["id"] in fin0 and r.get("rans_trim") and fin0[r["id"]].get("rans_trim")]
+            da = [a["rans_trim"]["alpha"] - b["rans_trim"]["alpha"] for a, b in pr]
+            dsc = [100 * (fv.rscore(b) / fv.rscore(a) - 1) for a, b in pr]
+            sm0 = [100 * a["rans_trim"]["sm"] for a, _ in pr]
+            sm1 = [100 * b["rans_trim"]["sm"] for _, b in pr]
+            para(f"On consistent shapes the finalists trim {min(da):.1f}–{max(da):.1f}° lower and gain static margin "
+                 f"({min(sm1):.0f}–{max(sm1):.0f} % instead of {min(sm0):.0f}–{max(sm0):.0f} %). Their scores change by "
+                 f"{min(dsc):+.0f} % to {max(dsc):+.0f} %, the arrow's by {100 * (fv.rscore(az8) / fv.rscore(ar0) - 1):+.0f} %: "
+                 f"the champion's advantage over the arrow goes from {100 * (fv.rscore(sc) / fv.rscore(ar0) - 1):+.0f} % "
+                 f"(design {sc['id']}, study RANS) to {100 * (fv.rscore(cz8) / fv.rscore(az8) - 1):+.0f} % (design "
+                 f"{cz8['id']}). The finalists lie within a few percent of each other, less than the remaining model "
+                 "uncertainty (wall functions, structural stiffness), so their order is not significant; the gap to the "
+                 "arrow is.")
+        tw = X["tower10"]
+        if ut and ut["landed"] and tw:
+            para(f"Tower throw: design {X['cid']} released at 6.5 m/s from 10 m. The coupled URANS flight lands at "
+                 f"{ut['distance']:.1f} m after {ut['t']:.1f} s, {abs(ut['y']):.2f} m to the side, with a bank angle below "
+                 f"{max(ut['max_bank'], 0.5):.1f}°. Quasi-steady predictions of the same release: GP surrogate "
+                 f"{tw.get('gp', 0):.1f} m, study RANS table {tw.get('rans', 0):.1f} m, CFD-consistent RANS table "
+                 f"{tw.get('rans_fsi', 0):.1f} m.")
+            if X["tower10_png"].exists():
+                figure(X["tower10_png"], f"Design {X['cid']} from a 10 m tower: quasi-steady flights against the coupled "
+                                         "URANS flight (orange).", maxh=10 * cm)
+
     # ---------------------------------------------------------------- 7 history / 8 lessons / 9 conclusions
     para("7 Study history", H1)
     table([["run", "outcome"],
@@ -1321,8 +1492,14 @@ def build_pdf(S, figs, data, out_pdf):
                  "stage C every ranking score was recomputed (stages R, B2). Its RANS-accepted champion (lock, 14.7 m) was "
                  "void: the author spotted a slot at the wing root in the final video, shared by the VLM and the CFD "
                  "surface → run 7"],
-           ["7", f"this report ({len(ev):,} evaluations): same method on the corrected mesh; {n_slot} RANS runs set "
-                 "aside, calibration designs re-swept, study and acceptance re-run"]],
+           ["7", (f"same method on the corrected mesh; {n_slot} RANS runs set aside, calibration designs re-swept, "
+                  "study and acceptance re-run. Its champion (lock, 16.2 m on its RANS table) turned left and landed at "
+                  "7.6 m in the coupled URANS flight: directionally unstable, never tested → run 8") if lat else
+                 (f"this report ({len(ev):,} evaluations): same method on the corrected mesh; {n_slot} RANS runs set "
+                  "aside, calibration designs re-swept, study and acceptance re-run")]]
+          + ([["8", f"this report ({len(ev):,} evaluations): lateral calibration, lateral-mode rule, disturbed throws "
+                    "(score v3), RANS sideslip acceptance; the champion flies straight in the coupled URANS flight; "
+                    "stage G re-checks the finalists on CFD-consistent elastic shapes"]] if lat else []),
           [1.2 * cm, 15.8 * cm], "Study runs.")
     para("7.1 Review loop: human and AI", H2)
     para("The study was run by an AI coding agent and reviewed by the author. Several of the most consequential "
@@ -1367,6 +1544,15 @@ def build_pdf(S, figs, data, out_pdf):
                     "root strips of the lattice at constant span coordinate, but the root edge is tilted in the wing frame → "
                     "wedge-shaped slot, shared by the CFD surface; run 6's champion unstable without it → mesher fixed, "
                     f"{n_slot} runs superseded, run 7"])
+    if lat:
+        rev += [["structural model too soft (membrane ×0.01) and stiffened ×10 by calibration", "colleague (review)",
+                 "physical layer model v2 / v2b built; with measured stiffness the champion seemed to lose its trim → "
+                 "traced to the VLM-load shapes (below); v1 kept until bench tests"],
+                ["the champion turns left in the coupled URANS flight", "agent (URANS flight)",
+                 "symmetric flights and tables never tested lateral stability; RANS C<sub>nβ</sub> < 0 → lateral calibration, "
+                 "mode rule, disturbed throws, sideslip acceptance → run 8"],
+                ["a soft structure trims in the URANS but not in steady RANS", "agent (URANS vs RANS)",
+                 "every RANS case used the VLM-load shape, 2–4× too deformed → static FSI, stage G"]]
     table(rev, [5.2 * cm, 3.6 * cm, 8.2 * cm], "Review findings and their consequences.", size=7.6)
     para("8 Lessons", H1)
     bullets(["<b>Optimisers find model bugs.</b> Unphysical thrust, missing induced drag on non-planar shapes, near-singular "
@@ -1415,7 +1601,13 @@ def build_pdf(S, figs, data, out_pdf):
                "family; the agent questioning a CFD result that looked like physics led to 499 runs without elevators"
                + ("; the author noticing a thin cut along the centre line of a video frame overturned a champion that "
                   "had passed every automated check" if n_slot else "")
-               + ". Neither side would have found all of them (Section 7.1)."])
+               + ". Neither side would have found all of them (Section 7.1)."]
+            + (["<b>A symmetric test cannot find an asymmetric failure.</b> Every throw of the search was symmetric, so "
+                "a weathercock-unstable champion flew dead straight in all of them; one coupled flight showed it turning "
+                "away. Requirements that the test set cannot violate are not tested.",
+                "<b>A high-fidelity model inherits the inputs it is given.</b> The RANS cases took their elastic shape "
+                "from the fast model and so inherited its over-predicted bending; a fully coupled flight exposed it. "
+                "Check what the expensive model takes from the cheap one."] if lat else []))
     para("9 Conclusions", H1)
     concl = [f"A complete design–analysis–optimisation–flight-test chain for folded paper airplanes was built and run on one "
              f"workstation: {len(ev):,} one-sheet designs were folded, analysed and flown, and {n_done} valid RANS "
@@ -1430,6 +1622,18 @@ def build_pdf(S, figs, data, out_pdf):
                      + (f" ({100 * mk['sm']:.0f} % margin)" if mk and mk.get('trimmed') else "")
                      + (f"; in gusts it flies {champ_g:.1f} m" + (f" (arrow {flights.get('arrow (classic)', {}).get('gusts σ = 0.4 m/s', {}).get('distance', 0):.1f} m)" if arrow_d else "")
                         if champ_g else "") + ".")
+    if lat and uc and sc:
+        concl.append(f"Lateral stability decides as much as distance: run 7's champion was directionally unstable and "
+                     f"turned away in a coupled URANS flight; with lateral rules the run-8 finalists are weathercock-stable "
+                     f"in RANS, and design {sc['id']} flies straight in the same coupled flight"
+                     + (f", design {X['cid']} from a 10 m tower" if ut and ut["landed"] and X["cid"] != sc["id"] else "")
+                     + ".")
+    if cz8 and az8:
+        concl.append(f"On CFD-consistent elastic shapes the champion (design {cz8['id']}) scores {fv.rscore(cz8):.2f} "
+                     f"against {fv.rscore(az8):.2f} for the arrow ({100 * (fv.rscore(cz8) / fv.rscore(az8) - 1):+.0f} %). The "
+                     "four lock finalists are within a few percent of each other, so their order is not significant; the "
+                     "advantage over the arrow is. The study's absolute distances are optimistic by roughly a quarter "
+                     "(elastic shapes) plus 15–20 % (wall functions): quote ratios, not metres.")
     wide_best = champs.get("wide")
     if accepted and lw["family"] != w["family"]:
         lw_t = ((lw_scr or {}).get("anchored_trim") or {}).get("5.0")
