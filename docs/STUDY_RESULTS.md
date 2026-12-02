@@ -1,4 +1,4 @@
-﻿# Study results – the ultimate paper airplane (run 8, 2026-12-01/02)
+# Study results – the ultimate paper airplane (run 8, 2026-12-01/02)
 
 Run 8 adds **lateral-directional stability**: run 7's champion (design 591) turned left and landed at 7.6 m in a fully
 coupled URANS + aeroelastic + 6-DOF flight, against 17.8 m straight on its quasi-steady RANS table. It is
