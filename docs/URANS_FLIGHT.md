@@ -276,6 +276,53 @@ CFD-consistent table within a few %.
 Video: `archive/human_in_the_loop/12_champion730_urans/tower_730_h1.8.mp4`
 (half speed; `scripts/tower_video.py --design 730 --height 1.8 --speed 0.5 --urans data/urans_flight/730_v1_throw0 --archive ...`).
 
+## Fifth flight: run 8's final champion 727 from the 10 m tower
+
+Acceptance stage G re-checks the finalists on CFD-consistent elastic shapes (static RANS ↔ structure, see
+LATERAL_STABILITY.md). That made lock design **727** the champion. On the study RANS it scored 14.60, 0.5 % behind 730. On the
+CFD-consistent shapes it scored 14.10, 1.7 % ahead of 728 and 3.5 % ahead of 730. All finalists lie within 3.5 %,
+so the order among them is not significant. 727 was thrown from the tower like the arrow in the third flight: 6.5 m/s, pitch 3°, 10 m, v1,
+`data/urans_flight/727_v1_throw0_h10`. It took 1,291 chunks and 6.2 h of wall time. The CFD-identified added
+mass was m_ww 1.53 g and I_qq 2.6e-6 kg m².
+
+**Result: 62.9 m from the tower after 12.9 s** (`scripts/tower_compare.py --design 727 --height 10`):
+
+| approach | distance | trim α | L/D at trim | steady glide V |
+|---|---|---|---|---|
+| VLM + aeroelastic | 48.4 m | 11.6° | 3.97 | 3.8 m/s |
+| GP surrogate | 50.0 m | 9.9° | 4.37 | 4.1 m/s |
+| study fast model (calibrated VLM) | 51.8 m | 11.6° | 4.24 | 3.7 m/s |
+| RANS-anchored (study data) | 60.2 m | 9.2° | 5.32 | 4.3 m/s |
+| RANS-anchored, CFD-consistent elastic shapes | 65.4 m | 5.4° | 6.03 | 5.1 m/s |
+| **URANS coupled** | **62.9 m** | (glides at α 5.5°) | **6.0** (CL 0.172, CD 0.029) | **5.1 m/s** |
+
+- The CFD-consistent table again reproduces the URANS. The phugoid has the same period and phase in α and V.
+  The steady glide has the same α, V and L/D. The distance is 4 % longer, partly because the URANS path curves.
+- Peak flex is 1.4 mm.
+- The GP surrogate gives 21 % less than the URANS: no gated correction for Cm, so its trim is 4° too high.
+
+**Lateral: stable, with a steady gentle turn.** The URANS plane settles at a bank of −1.6° (maximum 1.8°) and
+sideslip −0.08°, turning left at ~2.9°/s. That gives a 37° heading change and 18.8 m sideways at landing.
+
+The bank does not grow, which matches the linear modes on the CFD-consistent table: spiral −0.72 1/s, Dutch roll
+−1.7 1/s at 1.5 Hz. A constant bank in a stable spiral needs a constant rolling moment. The launch RANS has
+C_l ≈ 6·10⁻⁵ (Mx = 4.8e-6 N m), and its sign rolls the left wing down. A 0.08° sideslip balances it
+(C_lβ ≈ −0.05/rad), and the coordinated-turn rate g·tanφ/V ≈ 3°/s matches the observed heading rate.
+
+The cause is the mesh, not the design: snappyHexMesh does not produce an exactly mirror-symmetric mesh. A folded
+sheet is orders of magnitude less symmetric, and real paper airplanes are trimmed straight by bending a trailing
+edge. The quasi-steady flights use symmetrised tables, so they fly exactly straight.
+
+**Champion vs arrow from the tower (URANS):** 62.9 m vs 32.8 m = **1.92**. On the CFD-consistent tables the ratio
+is 65.4 vs 38.1 = 1.72. The arrow loses more in the URANS because of its growing roll oscillation (third flight).
+
+**Chase video** (`scripts/chase_video.py --design 727 --height 10`):
+`archive/human_in_the_loop/13_chase_tower/chase_727_h10.mp4`.
+- Three panels, each with a camera 0.75 m behind its own true-scale airplane: surrogate (GP), RANS + aeroelastic
+  (CFD-consistent table) and the fully coupled URANS.
+- The URANS paper is coloured by its CFD surface Cp. The other approaches appear as ghosts.
+- Side and plan views run underneath.
+
 ## Limitations
 
 * The pressure solver ignores the uniform frame-acceleration term (exact for a zero-volume sheet) and the Euler

@@ -126,13 +126,13 @@ def main():
 
     # static scene: ground grid (1 m), 5 m distance lines, tower, landing-zone posts
     xmax = max(max(res[k]["x"]) for k in keys) + 10
-    ground = pv.Plane(center=(xmax / 2 - 3, 0, 0), direction=(0, 0, 1), i_size=xmax + 6, j_size=40,
-                      i_resolution=int(xmax + 6), j_resolution=40)
+    ground = pv.Plane(center=(xmax / 2 - 3, 0, 0), direction=(0, 0, 1), i_size=xmax + 6, j_size=60,
+                      i_resolution=int(xmax + 6), j_resolution=60)
     turf = pv.Plane(center=(xmax / 2 - 3, 0, -0.01), direction=(0, 0, 1), i_size=xmax + 200, j_size=240)
     tower = pv.Box(bounds=(-1.0, 0.0, -0.5, 0.5, 0.0, a.height))
     posts = [pv.Box(bounds=(x - 0.03, x + 0.03, -0.03 + yy, 0.03 + yy, 0.0, 1.2))
              for x in range(5, int(xmax), 5) for yy in (-3.0, 3.0)]
-    lines5 = [pv.Line((x, -20, 0.005), (x, 20, 0.005)) for x in range(5, int(xmax), 5)]
+    lines5 = [pv.Line((x, -30, 0.005), (x, 30, 0.005)) for x in range(5, int(xmax), 5)]
     labels = np.array([[x, 3.0, 1.45] for x in range(5, int(xmax), 5)], float)
     plots = []
     for k in keys:

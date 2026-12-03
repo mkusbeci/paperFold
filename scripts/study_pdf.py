@@ -688,9 +688,22 @@ def run8_extras(S):
             return None
         R = json.loads(f.read_text())["records"]
         e = R[-1]
-        return {"distance": float(np.hypot(e["x"], e["y"])), "t": e["t"], "y": e["y"], "yaw": e["yaw"],
-                "max_bank": max(abs(r["roll"]) for r in R), "max_yaw": max(abs(r["yaw"]) for r in R),
-                "landed": e["h"] <= 0}
+        out = {"distance": float(np.hypot(e["x"], e["y"])), "t": e["t"], "y": e["y"], "yaw": e["yaw"],
+               "max_bank": max(abs(r["roll"]) for r in R), "max_yaw": max(abs(r["yaw"]) for r in R),
+               "beta": float(np.mean([r["beta"] for r in R[len(R) // 2:]])), "landed": e["h"] <= 0}
+        out["straight"] = abs(e["y"]) < 0.05 * out["distance"]
+        # rolling-moment imbalance of the launch RANS (mesh not exactly mirror symmetric): what a steady turn needs
+        st = uf / d / "steady"
+        try:
+            ff = st / "postProcessing" / "forces" / "0" / "forces.dat"
+            last = [ln for ln in ff.read_text().splitlines() if ln.strip() and not ln.startswith("#")][-1]
+            v = [float(t) for t in last.replace("(", " ").replace(")", " ").split()[1:]]
+            meta = json.loads((st / "case.json").read_text())
+            ref, U = meta["case"]["ref"], np.linalg.norm(meta["U"])
+            out["Cl0"] = abs(v[6] + v[9]) / (0.6 * U ** 2 * ref["S"] * ref["b"])
+        except (OSError, ValueError, KeyError, IndexError):
+            out["Cl0"] = None
+        return out
     x["urans_champ"] = flight(f"{cid0}_v1_throw0") if cid0 is not None else None
     x["urans_tower"] = flight(f"{cid}_v1_throw0_h10") if cid is not None else None
     x["urans_591"] = flight("591_v1_throw0")
@@ -853,8 +866,10 @@ def build_pdf(S, figs, data, out_pdf):
     ut = X["urans_tower"]
     if lat and w.get("rans_Cn_beta") is not None:
         key.append(["lateral stability (RANS)", f"C<sub>nβ</sub> = {w['rans_Cn_beta']:+.4f} (weathercock-stable)"
-                    + (f"; flies straight in a coupled URANS flight from a 10 m tower ({ut['distance']:.1f} m)"
-                       if ut and ut["landed"] else "")])
+                    + ((f"; flies straight in a coupled URANS flight from a 10 m tower ({ut['distance']:.1f} m)"
+                        if ut["straight"] else
+                        f"; laterally stable in a coupled URANS flight from a 10 m tower ({ut['distance']:.1f} m in a "
+                        f"gentle steady turn, bank {ut['max_bank']:.1f}°)") if ut and ut["landed"] else "")])
     if cz8 and az8:
         key.append(["on CFD-consistent elastic shapes (Section 6.5)",
                     f"score {fv.rscore(cz8):.2f} vs {fv.rscore(az8):.2f} for the arrow "
@@ -960,8 +975,11 @@ def build_pdf(S, figs, data, out_pdf):
                f"arrow (<b>{100 * (fv.rscore(cz8) / fv.rscore(az8) - 1):+.0f} %</b>), trimmed at "
                f"α = {cz8['rans_trim']['alpha']:.1f}° with a {100 * cz8['rans_trim']['sm']:.0f} % margin"
              + (f"; design {sc['id']} scores {fv.rscore(sc_fsi):.2f}" if sc_fsi and sc_fsi['id'] != cz8['id'] else "")
-             + (f". Flown from a 10 m tower in the coupled URANS simulation, it glides straight for "
-                f"{ut['distance']:.1f} m (bank below {max(ut['max_bank'], 0.5):.1f}°)" if ut and ut["landed"] else "")
+             + ((f". Flown from a 10 m tower in the coupled URANS simulation, it glides straight for "
+                 f"{ut['distance']:.1f} m (bank below {max(ut['max_bank'], 0.5):.1f}°)" if ut["straight"] else
+                 f". Flown from a 10 m tower in the coupled URANS simulation, it glides {ut['distance']:.1f} m in a "
+                 f"gentle steady turn (bank {ut['max_bank']:.1f}°, heading {abs(ut['yaw']):.0f}°): laterally stable, "
+                 f"the bank does not grow") if ut and ut["landed"] else "")
              + ". The advantage of the lock family over the arrow is robust; the study's absolute distances are "
                "optimistic by roughly a quarter, plus 15–20 % from the wall-function mesh.")
     if n_ff or n_torn:
@@ -1465,10 +1483,23 @@ def build_pdf(S, figs, data, out_pdf):
         tw = X["tower10"]
         if ut and ut["landed"] and tw:
             para(f"Tower throw: design {X['cid']} released at 6.5 m/s from 10 m. The coupled URANS flight lands at "
-                 f"{ut['distance']:.1f} m after {ut['t']:.1f} s, {abs(ut['y']):.2f} m to the side, with a bank angle below "
-                 f"{max(ut['max_bank'], 0.5):.1f}°. Quasi-steady predictions of the same release: GP surrogate "
-                 f"{tw.get('gp', 0):.1f} m, study RANS table {tw.get('rans', 0):.1f} m, CFD-consistent RANS table "
-                 f"{tw.get('rans_fsi', 0):.1f} m.")
+                 f"{ut['distance']:.1f} m from the tower after {ut['t']:.1f} s, {abs(ut['y']):.1f} m to the side, with a "
+                 f"bank angle of at most {max(ut['max_bank'], 0.5):.1f}°. Quasi-steady predictions of the same release: GP "
+                 f"surrogate {tw.get('gp', 0):.1f} m, study RANS table {tw.get('rans', 0):.1f} m, CFD-consistent RANS "
+                 f"table {tw.get('rans_fsi', 0):.1f} m"
+                 + (f" ({100 * (tw['rans_fsi'] / ut['distance'] - 1):+.0f} % against the URANS; trim angle of attack "
+                    "and airspeed agree within a few percent over the whole glide)" if tw.get("rans_fsi") else "")
+                 + ".")
+            if not ut["straight"]:
+                para(f"The URANS flight is not straight: it settles into a nearly constant bank (at most "
+                     f"{ut['max_bank']:.1f}°) and turns {abs(ut['yaw']):.0f}° in a wide, steady curve. The bank does not "
+                     "grow (the spiral mode is stable), so a small constant rolling moment holds it: the CFD mesh "
+                     "(snappyHexMesh) is not exactly mirror symmetric"
+                     + (f" and the launch RANS has a rolling-moment imbalance of C<sub>l</sub> ≈ "
+                        f"{ut['Cl0'] * 1e5:.0f}·10<super>-5</super>" if ut.get("Cl0") else "")
+                     + f", which a sideslip of {abs(ut['beta']):.2f}° balances. A folded sheet is far less symmetric "
+                     "than that; real paper airplanes are trimmed straight by bending one trailing edge. A quasi-steady "
+                     "flight on symmetric tables cannot show this, which is why the plan view differs.")
             if X["tower10_png"].exists():
                 figure(X["tower10_png"], f"Design {X['cid']} from a 10 m tower: quasi-steady flights against the coupled "
                                          "URANS flight (orange).", maxh=10 * cm)
@@ -1498,8 +1529,9 @@ def build_pdf(S, figs, data, out_pdf):
                  (f"this report ({len(ev):,} evaluations): same method on the corrected mesh; {n_slot} RANS runs set "
                   "aside, calibration designs re-swept, study and acceptance re-run")]]
           + ([["8", f"this report ({len(ev):,} evaluations): lateral calibration, lateral-mode rule, disturbed throws "
-                    "(score v3), RANS sideslip acceptance; the champion flies straight in the coupled URANS flight; "
-                    "stage G re-checks the finalists on CFD-consistent elastic shapes"]] if lat else []),
+                    "(score v3), RANS sideslip acceptance; the acceptance champion flies straight in the coupled URANS "
+                    "flight; stage G re-checks the finalists on CFD-consistent elastic shapes and crowns "
+                    f"design {X['cid']}"]] if lat else []),
           [1.2 * cm, 15.8 * cm], "Study runs.")
     para("7.1 Review loop: human and AI", H2)
     para("The study was run by an AI coding agent and reviewed by the author. Several of the most consequential "
@@ -1626,7 +1658,10 @@ def build_pdf(S, figs, data, out_pdf):
         concl.append(f"Lateral stability decides as much as distance: run 7's champion was directionally unstable and "
                      f"turned away in a coupled URANS flight; with lateral rules the run-8 finalists are weathercock-stable "
                      f"in RANS, and design {sc['id']} flies straight in the same coupled flight"
-                     + (f", design {X['cid']} from a 10 m tower" if ut and ut["landed"] and X["cid"] != sc["id"] else "")
+                     + ((f", design {X['cid']} from a 10 m tower" if ut["straight"] else
+                         f"; design {X['cid']}, thrown from a 10 m tower, stays laterally stable (a gentle steady turn "
+                         "from a tiny mesh asymmetry, no divergence)") if ut and ut["landed"] and X["cid"] != sc["id"]
+                        else "")
                      + ".")
     if cz8 and az8:
         concl.append(f"On CFD-consistent elastic shapes the champion (design {cz8['id']}) scores {fv.rscore(cz8):.2f} "

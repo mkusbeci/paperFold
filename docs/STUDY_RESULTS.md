@@ -50,7 +50,21 @@ Static RANS ↔ structure iterations at 0, 4, 8, 12, 16° for the four finalists
 - Absolute distances of the study are optimistic: ~25 % from the elastic shapes (now corrected in stage G) plus
   15–20 % from the wall-function mesh (docs/BL_TRANSITION.md). Quote ratios, not metres.
 
-**Tower throw of 727** (10 m, coupled URANS, `data/urans_flight/727_v1_throw0_h10`): in progress.
+**Tower throw of 727** (10 m, 6.5 m/s, coupled URANS, `data/urans_flight/727_v1_throw0_h10`):
+- **Result:** 62.9 m in 12.9 s, a steady glide at α 5.5°, 5.1 m/s, L/D 6.0. The arrow from the same tower flies
+  32.8 m, a ratio of 1.92.
+- **Quasi-steady predictions:**
+
+  | approach | distance |
+  |---|---|
+  | GP surrogate | 50.0 m |
+  | study RANS table | 60.2 m |
+  | CFD-consistent RANS table | 65.4 m (+4 %, same α / V history as the URANS) |
+
+- **Lateral:** stable. The bank settles at a constant 1.6° and does not grow. A rolling-moment imbalance of
+  C_l ≈ 6·10⁻⁵ from the not exactly mirror-symmetric CFD mesh holds it there, so the plane flies a wide left turn
+  (37° heading change, 18.8 m sideways).
+- **Details and chase video:** docs/URANS_FLIGHT.md, "Fifth flight".
 
 ## Lessons
 - A symmetric test set cannot find an asymmetric failure: lateral stability has to be a rule, not an outcome.

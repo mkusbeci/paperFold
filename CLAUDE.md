@@ -295,6 +295,22 @@ check `data/logs/train_loop_3.log` and the Train page.
   13 %), and that table flies 12.7 m in 2.75 s. Arrow on the same throw: 9.5 -> 7.7 m, so the ratio holds (~1.65).
   Short throws are phugoid-limited (lower trim alpha = faster dive into the ground). `tower_compare.py` / `tower_video.py`
   take `--height 1.8 --urans DIR --archive DIR` for any throw; video in archive/12_champion730_urans.
+  **Stage G (2026-12-02/03, `rans_acceptance.py --fsi [--arrow ID]`):** the finalists and the arrow are re-checked
+  with the same rules on static-FSI RANS points (`rans_static_fsi.py`, 0/4/8/12/16 deg, two 12-rank streams via
+  `ensure_fsi`; sideslip derivatives still from the study runs) -> `acceptance.json` `final_fsi`, `champion_fsi`,
+  `arrow_fsi` (backup of the pre-G file: `acceptance_pre_stageG.json`). `flight.anchor.fsi_points(id)` reads
+  `data/urans_dev/static_fsi/<id>_v1_a*_V5/fsi.json`; `anchor_points(anchor)` picks it when `anchor["shapes"] ==
+  "fsi"` (services.run_flight, final_video `S.anc`, study_pdf). Result: trims 2.4-3.7 deg lower with ~2x the margin;
+  order 727 (14.10) > 728 > 729 > 730 (13.63) - spread 3.5 %, not significant; arrow 8.66 -> 7.14 -> **champion 727,
+  +97 %** (preset `champion_run8` = 727's params; `champion` stays 591 for the tutorials). final_video / study_pdf /
+  STUDY_RESULTS present run 8 with the stage-G champion (`StudyData.winner` = champion_fsi, `study_champion` = 730).
+  **727 tower URANS (`data/urans_flight/727_v1_throw0_h10`, 6.2 h):** 62.9 m in 12.9 s (arrow 32.8 m, x1.92); the
+  CFD-consistent table gives 65.4 m with the same alpha/V history (GP 50.0, study RANS 60.2). Lateral: stable, but a
+  constant -1.6 deg bank -> wide left turn (37 deg, 18.8 m sideways) held by C_l ~ 6e-5 from the not exactly
+  mirror-symmetric snappy mesh (balanced by 0.08 deg sideslip; spiral mode stable). Expect such drifts in long URANS
+  flights; quasi-steady tables are symmetrised. `scripts/chase_video.py --design ID --height H` = 3-panel chase view
+  (GP / CFD-consistent RANS / URANS with Cp, ghosts, side+plan charts) -> archive/13_chase_tower.
+  PowerShell 5.1 `Set-Content -Encoding utf8` writes a BOM - strip it or write files with Python.
 * **Boundary-layer mesh / transition model (2026-12-01):** snappyHexMesh adds **0 prism layers** on a zero-thickness
   baffle (medial-axis check) - use `refineWallLayer` passes instead (`CFDSettings.layers`, serial meshing; a few snapped
   polyhedral cells cannot be cut and stay coarse). `kOmegaSSTLM` needs fields ReThetat / gammaInt; v14's SST has no
