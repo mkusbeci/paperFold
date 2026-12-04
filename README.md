@@ -7,18 +7,24 @@ all from a single sheet of A4 paper (≤ 3 cuts, no glue).
 uv sync --extra dev --extra report   # Python 3.12 env (torch CUDA 12.6, PyVista, Flask, ReportLab, ...)
 uv run paperfold-gui                 # web GUI on http://127.0.0.1:5000
 uv run pytest -q                     # regression tests (~30 s, no OpenFOAM needed)
-uv run python -m paperfold.export --preset champion -o champion.pdf     # printable fold template (1:1)
+uv run python -m paperfold.export --preset champion_run8 -o champion.pdf  # printable fold template of the champion (1:1)
 uv run python examples/05_optimise.py --family lock                     # optimise a design (~4 min)
 uv run python -m paperfold.study --no-cfd --size 0.05 --hours 1 --out data/study_quick   # short study, no CFD
 ```
 
+## The current champion: design 727
+
+A Nakamura-lock airplane with winglets, from one A4 sheet (preset `champion_run8`). It won run 8, which requires pitch
+**and** lateral stability; the final ranking uses RANS CFD on CFD-consistent elastic shapes. In simulation it scores
++97 % against the classic arrow (`docs/STUDY_RESULTS.md`). The four finalists lie within 3.5 % of each other, so their
+order is not significant. In a fully coupled URANS + aeroelastic + 6-DOF flight from a 10 m tower it flew 62.9 m
+(arrow: 32.8 m). **These are simulation results, not yet confirmed by real throws.** Open topic: real folds spring back
+open, which none of the runs up to run 8 modelled.
+
 **New here? Start with the [user guide](docs/USER_GUIDE.md) and the [tutorials](docs/tutorials/README.md)**
-(create, analyse, fly, score and optimise designs; write your own fold sequence; RANS CFD). The study report (PDF)
-is attached to the [v1.0 release](https://github.com/mkusbeci/paperFold/releases/tag/v1.0) (run 7). Run 8 added
-lateral stability: its champion is the preset `champion_run8` (a Nakamura lock with winglets, weathercock-stable in
-RANS, flying straight in a fully coupled URANS + aeroelastic + 6-DOF flight; see `docs/STUDY_RESULTS.md`). The preset
-`champion` is run 7's design (16.2 m vs 9.9 m for the arrow on their RANS data, but directionally unstable), kept for
-the tutorials.
+(create, analyse, fly, score and optimise designs; write your own fold sequence; RANS CFD). The preset `champion` is
+the earlier run-7 winner (directionally unstable), kept for the tutorials; the study report (PDF) attached to the
+[v1.0 release](https://github.com/mkusbeci/paperFold/releases/tag/v1.0) describes that run 7.
 
 ## What it does
 
